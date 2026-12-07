@@ -192,6 +192,10 @@ class PosteResponse:
     note: Optional[str]
     position: int
     articles: list[ArticleResponse] = field(default_factory=list)
+    # Progress of the section: todo, wait, doing or done, with a free note.
+    status: str = "todo"
+    progress_note: Optional[str] = None
+    progress_at: Optional[str] = None
     # What each shop would cost for this section alone.
     store_baskets: list[StoreBasket] = field(default_factory=list)
     # Per-room breakdown inside this poste, so the UI never re-adds money.
@@ -450,6 +454,9 @@ def build_tree_response(
                 name=poste.name,
                 note=poste.note,
                 position=poste.position,
+                status=poste.status,
+                progress_note=poste.progress_note,
+                progress_at=poste.progress_at.isoformat() if poste.progress_at else None,
                 articles=article_responses,
                 store_baskets=_build_store_baskets(poste_scope, project_stores),
                 room_subtotals=_room_subtotals(per_room, rooms),

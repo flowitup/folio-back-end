@@ -9,7 +9,7 @@ _UNSET sentinel.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
@@ -41,8 +41,10 @@ class PosteUpdateBody(BaseModel):
 
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     note: Optional[str] = Field(default=None, max_length=2000)
+    status: Optional[Literal["todo", "wait", "doing", "done"]] = None
+    progress_note: Optional[str] = Field(default=None, max_length=2000)
 
-    _no_null = field_validator("name", mode="before")(_reject_null)
+    _no_null = field_validator("name", "status", mode="before")(_reject_null)
 
 
 class ImageFromUrlBody(BaseModel):

@@ -427,6 +427,52 @@ class TestReorder:
         assert resp.status_code == 400
 
 
+class TestPosteProgress:
+    def test_a_new_poste_starts_as_todo_without_a_note(self, poste):
+        assert poste["status"] == "todo"
+        assert poste["progress_note"] is None
+        assert poste["progress_at"] is None
+
+    def test_status_and_note_are_saved_and_listed(self, inv_client, writer_token, project_id, poste):
+        resp = inv_client.patch(
+            f"{_base(project_id)}/postes/{poste['id']}",
+            json={"status": "doing", "progress_note": "Đã chọn mẫu, chờ báo giá"},
+            headers=_auth(writer_token),
+        )
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        body = resp.get_json()
+        assert body["status"] == "doing"
+        assert body["progress_note"] == "Đã chọn mẫu, chờ báo giá"
+        assert body["progress_at"] is not None
+        assert body["name"] == "Lumière"
+        tree = inv_client.get(_base(project_id), headers=_auth(writer_token)).get_json()
+        listed = next(p for p in tree["postes"] if p["id"] == poste["id"])
+        assert listed["status"] == "doing"
+        assert listed["progress_note"] == "Đã chọn mẫu, chờ báo giá"
+
+    def test_renaming_keeps_the_progress(self, inv_client, writer_token, project_id, poste):
+        url = f"{_base(project_id)}/postes/{poste['id']}"
+        inv_client.patch(url, json={"status": "wait"}, headers=_auth(writer_token))
+        resp = inv_client.patch(url, json={"name": "Éclairage"}, headers=_auth(writer_token))
+        assert resp.get_json()["status"] == "wait"
+
+    def test_an_unknown_status_is_rejected(self, inv_client, writer_token, project_id, poste):
+        resp = inv_client.patch(
+            f"{_base(project_id)}/postes/{poste['id']}",
+            json={"status": "paused"},
+            headers=_auth(writer_token),
+        )
+        assert resp.status_code == 422
+
+    def test_a_reader_cannot_change_the_progress(self, inv_client, reader_token, project_id, poste):
+        resp = inv_client.patch(
+            f"{_base(project_id)}/postes/{poste['id']}",
+            json={"status": "done"},
+            headers=_auth(reader_token),
+        )
+        assert resp.status_code == 403
+
+
 class TestPatchDoesNotDropFields:
     def test_patching_only_the_note_keeps_every_other_field(
         self, inv_client, writer_token, reader_token, project_id, article

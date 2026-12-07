@@ -24,6 +24,11 @@ class ChiffragePoste:
     position: int
     created_at: datetime
     updated_at: datetime
+    # Where the section stands: todo, wait, doing or done.
+    status: str = "todo"
+    # Free-text progress note, and when status or note last changed.
+    progress_note: Optional[str] = None
+    progress_at: Optional[datetime] = None
 
     # Sentinel distinguishing "leave unchanged" (omitted) from an explicit clear.
     _UNSET = object()
@@ -54,6 +59,8 @@ class ChiffragePoste:
         *,
         name: object = _UNSET,
         note: object = _UNSET,
+        status: object = _UNSET,
+        progress_note: object = _UNSET,
     ) -> "ChiffragePoste":
         """Return a copy with the given editable fields overwritten.
 
@@ -61,11 +68,16 @@ class ChiffragePoste:
         field. Position is moved through with_position, never here.
         """
         U = ChiffragePoste._UNSET
+        now = datetime.now(timezone.utc)
+        progress_changed = status is not U or progress_note is not U
         return replace(
             self,
             name=self.name if name is U else name,
             note=self.note if note is U else note,
-            updated_at=datetime.now(timezone.utc),
+            status=self.status if status is U else status,
+            progress_note=self.progress_note if progress_note is U else progress_note,
+            progress_at=now if progress_changed else self.progress_at,
+            updated_at=now,
         )
 
     def with_position(self, position: int) -> "ChiffragePoste":
