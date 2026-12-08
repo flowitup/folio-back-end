@@ -194,12 +194,13 @@ def _stamp_new_document(doc: BillingDocument, company: Company, project_repo) ->
 
     Called by all five creation paths (create, clone, convert to facture, import, from a
     template), next to the issuer copy. The company's legal lines are copied as they are
-    now ({} when none is filled), and "Objet" from the document's site. A later change of
-    the company profile or of the site's address never changes this document, draft or not;
-    a document created before S3-BE-3 has neither copy and prints as before.
+    now, each with the French label it prints with on this document (H8), and "Objet" from
+    the document's site. A later change of the company profile, of the registry's labels or
+    of the site's address never changes this document, draft or not; a document created
+    before S3-BE-3 has neither copy and prints as before.
     """
     return doc.with_updates(
-        issuer_legal_mentions=snapshot_legal_mentions(company.legal_mentions),
+        issuer_legal_mentions=snapshot_legal_mentions(company.legal_mentions, doc.kind),
         objet_text=_objet_text(project_repo, doc.project_id),
     )
 

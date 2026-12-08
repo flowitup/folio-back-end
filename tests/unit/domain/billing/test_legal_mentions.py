@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from app.domain.billing.document_wording import objet_from_site
 from app.domain.billing.enums import BillingDocumentKind
 from app.domain.billing.legal_mentions import (
+    EXTRA_LINES_KEY,
     LEGAL_MENTIONS,
+    PRINTED_LINES_KEY,
     InvalidLegalMentionsError,
     normalize_legal_mentions,
     printed_lines,
@@ -107,9 +111,92 @@ def test_only_the_row_10_line_replaces_the_built_in_note_on_factures_only():
 
 def test_the_snapshot_is_a_fresh_dict_never_none():
     company = {"escompte": "néant", "extra_lines": [{"text": "a", "prints_on": "both"}]}
-    copy = snapshot_legal_mentions(company)
-    assert copy == company and copy is not company and copy["extra_lines"] is not company["extra_lines"]
-    assert snapshot_legal_mentions(None) == {} and snapshot_legal_mentions({}) == {}
+    copy = snapshot_legal_mentions(company, FACTURE)
+    values = {k: v for k, v in copy.items() if k != PRINTED_LINES_KEY}
+    assert values == company and copy is not company and copy["extra_lines"] is not company["extra_lines"]
+    assert snapshot_legal_mentions(None, DEVIS) == {"lines": []} == snapshot_legal_mentions({}, FACTURE)
+
+
+# ---------------------------------------------------------------------------
+# H8 (PO ruling of 15:47Z on Q8; SM wave 6): the label is kept with the value at creation
+# ---------------------------------------------------------------------------
+
+
+def _changed(**changes: dict) -> tuple:
+    """The registry with some entries changed, e.g. _changed(escompte={"label": "Escompte"})."""
+    return tuple(replace(m, **changes[m.key]) if m.key in changes else m for m in LEGAL_MENTIONS)
+
+
+def test_the_copy_stores_each_line_with_its_label_for_the_documents_kind_in_print_order():
+    company = {
+        "escompte": "néant",
+        "forme_juridique_capital": "SARL au capital de 10 000 €",
+        "gestion_dechets": "déchetterie agréée",
+        "extra_lines": [{"text": "Membre d'une AGA", "prints_on": "facture"}],
+    }
+    assert snapshot_legal_mentions(company, FACTURE)[PRINTED_LINES_KEY] == [
+        {"key": "forme_juridique_capital", "label": "", "value": "SARL au capital de 10 000 €"},
+        {"key": "escompte", "label": "Escompte pour paiement anticipé", "value": "néant"},
+        {"key": "extra_lines", "label": "", "value": "Membre d'une AGA"},
+    ]
+    assert snapshot_legal_mentions(company, DEVIS)[PRINTED_LINES_KEY] == [
+        {"key": "forme_juridique_capital", "label": "", "value": "SARL au capital de 10 000 €"},
+        {"key": "gestion_dechets", "label": "Gestion des déchets", "value": "déchetterie agréée"},
+    ]
+
+
+def test_a_later_registry_change_never_reaches_a_copy_already_made(monkeypatch):
+    from app.domain.billing import legal_mentions as registry
+
+    copy = snapshot_legal_mentions({"penalites_retard": "taux légal × 3", "escompte": "néant"}, FACTURE)
+    before = printed_lines(copy, FACTURE)
+    assert before == ["Pénalités de retard : taux légal × 3", "Escompte pour paiement anticipé : néant"]
+
+    # The label of row 9 changes, and row 11 moves to the devis only: the copy prints as on its first day.
+    monkeypatch.setattr(
+        registry,
+        "LEGAL_MENTIONS",
+        _changed(
+            penalites_retard={"label": "Taux des pénalités de retard"},
+            escompte={"label": "Escompte", "prints_on": "devis"},
+        ),
+    )
+    assert registry.printed_lines(copy, FACTURE) == before
+    # A copy made after the change takes the new registry.
+    again = registry.snapshot_legal_mentions({"penalites_retard": "taux légal × 3", "escompte": "néant"}, FACTURE)
+    assert registry.printed_lines(again, FACTURE) == ["Taux des pénalités de retard : taux légal × 3"]
+
+
+def test_a_copy_without_stored_lines_reads_todays_registry(monkeypatch):
+    """A copy made between S3-BE-3 and H8 holds the values only: it prints with the registry's labels."""
+    from app.domain.billing import legal_mentions as registry
+
+    old_copy = {"penalites_retard": "taux légal × 3"}
+    assert printed_lines(old_copy, FACTURE) == ["Pénalités de retard : taux légal × 3"]
+    monkeypatch.setattr(registry, "LEGAL_MENTIONS", _changed(penalites_retard={"label": "Taux de pénalités"}))
+    assert registry.printed_lines(old_copy, FACTURE) == ["Taux de pénalités : taux légal × 3"]
+
+
+def test_stored_lines_print_value_alone_when_the_label_is_empty_and_skip_blank_values():
+    copy = {
+        PRINTED_LINES_KEY: [
+            {"key": "mention_tva", "label": "", "value": "TVA non applicable, art. 293 B du CGI"},
+            {"key": "escompte", "label": "Escompte pour paiement anticipé", "value": "  "},
+            {"key": "rc_pro", "label": "Assurance RC professionnelle", "value": " Assureur, RC-1 "},
+            "not a line",
+        ]
+    }
+    assert printed_lines(copy, DEVIS) == [
+        "TVA non applicable, art. 293 B du CGI",
+        "Assurance RC professionnelle : Assureur, RC-1",
+    ]
+
+
+def test_the_stored_lines_key_is_not_a_registry_key_and_a_company_cannot_send_it():
+    keys = {m.key for m in LEGAL_MENTIONS}
+    assert PRINTED_LINES_KEY not in keys and EXTRA_LINES_KEY not in keys
+    with pytest.raises(InvalidLegalMentionsError, match="unknown key lines"):
+        normalize_legal_mentions({PRINTED_LINES_KEY: []})
 
 
 @pytest.mark.parametrize(

@@ -53,6 +53,11 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _values(copy: dict) -> dict:
+    """The company values a document copied, without the printed lines stored beside them (H8)."""
+    return {key: value for key, value in copy.items() if key != "lines"}
+
+
 @pytest.fixture(scope="module")
 def sites(invitation_app):
     """Three sites of the test company the admin owns: with an address, without, and a second one."""
@@ -223,7 +228,7 @@ def test_a_member_reads_the_lines_but_cannot_edit_them(inv_client, admin_token, 
 def test_create_copies_the_lines_and_the_site_address(inv_client, admin_token, invitation_app, sites):
     _set_mentions(inv_client, admin_token, invitation_app, FILLED)
     doc = _create(inv_client, admin_token, invitation_app, project_id=sites["address"])
-    assert doc["issuer_legal_mentions"] == FILLED
+    assert _values(doc["issuer_legal_mentions"]) == FILLED
     assert doc["objet_text"] == ADDRESS_ONE_LINE
 
 
@@ -233,7 +238,7 @@ def test_site_without_address_gives_its_name_and_no_site_no_objet(inv_client, ad
     assert named["objet_text"] == "Chantier sans adresse"
     assert "Objet : Chantier sans adresse" in _pdf_lines(inv_client, admin_token, named["id"])
     bare = _create(inv_client, admin_token, invitation_app)
-    assert bare["objet_text"] is None and bare["issuer_legal_mentions"] == {}
+    assert bare["objet_text"] is None and _values(bare["issuer_legal_mentions"]) == {}
     lines = _pdf_lines(inv_client, admin_token, bare["id"])
     assert not any(line.startswith("Objet") for line in lines)
     assert "Veuillez trouver ci-après notre devis." in lines
@@ -245,7 +250,7 @@ def test_clone_template_and_convert_copy_too(inv_client, admin_token, invitation
 
     clone = inv_client.post(f"/api/v1/billing-documents/{devis['id']}/clone", json={}, headers=_auth(admin_token))
     assert clone.status_code == 201, clone.get_data(as_text=True)
-    assert clone.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
+    assert _values(clone.get_json()["issuer_legal_mentions"]) == {"escompte": "néant"}
     assert clone.get_json()["objet_text"] == ADDRESS_ONE_LINE
 
     template = inv_client.post(
@@ -269,7 +274,7 @@ def test_clone_template_and_convert_copy_too(inv_client, admin_token, invitation
         headers=_auth(admin_token),
     )
     assert from_template.status_code == 201, from_template.get_data(as_text=True)
-    assert from_template.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
+    assert _values(from_template.get_json()["issuer_legal_mentions"]) == {"escompte": "néant"}
     assert from_template.get_json()["objet_text"] == "3 quai Marcel Boyer, 94200 Ivry-sur-Seine"
 
     _accept(inv_client, admin_token, devis["id"])
@@ -277,7 +282,7 @@ def test_clone_template_and_convert_copy_too(inv_client, admin_token, invitation
         f"/api/v1/billing-documents/{devis['id']}/convert-to-facture", json={}, headers=_auth(admin_token)
     )
     assert facture.status_code == 201, facture.get_data(as_text=True)
-    assert facture.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
+    assert _values(facture.get_json()["issuer_legal_mentions"]) == {"escompte": "néant"}
     assert facture.get_json()["objet_text"] == ADDRESS_ONE_LINE
 
 
@@ -315,7 +320,7 @@ def test_an_imported_document_is_old_and_its_clone_is_new(inv_client, admin_toke
 
     clone = inv_client.post(f"/api/v1/billing-documents/{imported['id']}/clone", json={}, headers=_auth(admin_token))
     assert clone.status_code == 201, clone.get_data(as_text=True)
-    assert clone.get_json()["issuer_legal_mentions"] == FILLED
+    assert _values(clone.get_json()["issuer_legal_mentions"]) == FILLED
     assert clone.get_json()["objet_text"] == ADDRESS_ONE_LINE
 
 
@@ -370,7 +375,7 @@ def test_moving_a_new_document_to_another_site_keeps_its_legal_lines(inv_client,
     assert resp.status_code == 200, resp.get_data(as_text=True)
     moved = resp.get_json()
     assert moved["objet_text"] == "3 quai Marcel Boyer, 94200 Ivry-sur-Seine"
-    assert moved["issuer_legal_mentions"] == {"escompte": "néant"}
+    assert _values(moved["issuer_legal_mentions"]) == {"escompte": "néant"}
     lines = _pdf_lines(inv_client, admin_token, facture["id"])
     assert "Objet : 3 quai Marcel Boyer, 94200 Ivry-sur-Seine" in lines
     assert "Escompte pour paiement anticipé : néant" in lines
@@ -391,7 +396,7 @@ def test_converting_an_old_devis_gives_a_new_facture_and_leaves_the_devis_as_it_
     facture = inv_client.post(
         f"/api/v1/billing-documents/{devis['id']}/convert-to-facture", json={}, headers=_auth(admin_token)
     ).get_json()
-    assert facture["issuer_legal_mentions"] == FILLED
+    assert _values(facture["issuer_legal_mentions"]) == FILLED
     assert facture["objet_text"] == ADDRESS_ONE_LINE
 
     got = inv_client.get(f"/api/v1/billing-documents/{devis['id']}", headers=_auth(admin_token)).get_json()
@@ -462,12 +467,12 @@ def test_a_draft_keeps_its_lines_and_a_clone_takes_the_new_ones(inv_client, admi
         headers=_auth(admin_token),
     )
     assert edited.status_code == 200, edited.get_data(as_text=True)
-    assert edited.get_json()["issuer_legal_mentions"] == {"penalites_retard": "taux légal × 3"}
+    assert _values(edited.get_json()["issuer_legal_mentions"]) == {"penalites_retard": "taux légal × 3"}
     assert edited.get_json()["objet_text"] == ADDRESS_ONE_LINE
     assert "Pénalités de retard : taux légal × 3" in _pdf_lines(inv_client, admin_token, draft["id"])
 
     clone = inv_client.post(f"/api/v1/billing-documents/{draft['id']}/clone", json={}, headers=_auth(admin_token))
-    assert clone.get_json()["issuer_legal_mentions"] == {"penalites_retard": "taux BCE + 10 points"}
+    assert _values(clone.get_json()["issuer_legal_mentions"]) == {"penalites_retard": "taux BCE + 10 points"}
 
 
 def test_a_new_document_moved_to_another_site_takes_that_sites_objet(inv_client, admin_token, invitation_app, sites):
@@ -481,7 +486,7 @@ def test_a_new_document_moved_to_another_site_takes_that_sites_objet(inv_client,
     unlinked = inv_client.put(
         f"/api/v1/billing-documents/{doc['id']}", json={"project_id": None}, headers=_auth(admin_token)
     ).get_json()
-    assert unlinked["objet_text"] is None and unlinked["issuer_legal_mentions"] == {}
+    assert unlinked["objet_text"] is None and _values(unlinked["issuer_legal_mentions"]) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -551,4 +556,64 @@ def test_long_values_and_five_free_lines_still_lay_out(inv_client, admin_token, 
     assert "Ligne libre 4" in joined
     cells = _xlsx_values(inv_client, admin_token, facture["id"])
     assert any(c.startswith("Ligne libre 4") for c in cells)
+    _set_mentions(inv_client, admin_token, invitation_app, {})
+
+
+# ---------------------------------------------------------------------------
+# H8 (PO ruling of 15:47Z on Q8, po-check-wave5.md; SM wave 6): each line keeps its creation day's label
+# ---------------------------------------------------------------------------
+
+
+def _relabel(monkeypatch, key: str, label: str) -> None:
+    """A later change of a French label in the registry (data, one line)."""
+    from dataclasses import replace
+
+    from app.domain.billing import legal_mentions as registry
+
+    monkeypatch.setattr(
+        registry,
+        "LEGAL_MENTIONS",
+        tuple(replace(m, label=label) if m.key == key else m for m in registry.LEGAL_MENTIONS),
+    )
+
+
+def _drop_stored_lines(invitation_app, doc_id):
+    """What a copy made between S3-BE-3 and H8 looks like: the values only."""
+    from app import db
+    from app.infrastructure.database.models.billing_document import BillingDocumentModel
+
+    with invitation_app.app_context():
+        row = db.session.get(BillingDocumentModel, UUID(doc_id))
+        row.issuer_legal_mentions = {k: v for k, v in row.issuer_legal_mentions.items() if k != "lines"}
+        db.session.commit()
+
+
+def test_a_later_label_change_never_changes_a_new_facture_already_made(
+    inv_client, admin_token, invitation_app, sites, monkeypatch
+):
+    _set_mentions(inv_client, admin_token, invitation_app, {"penalites_retard": FILLED["penalites_retard"]})
+    facture = _create(inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"])
+    assert facture["issuer_legal_mentions"]["lines"] == [
+        {"key": "penalites_retard", "label": "Pénalités de retard", "value": FILLED["penalites_retard"]}
+    ]
+    pdf_before = _pdf_lines(inv_client, admin_token, facture["id"])
+    xlsx_before = _xlsx_values(inv_client, admin_token, facture["id"])
+    assert ROW_9 in pdf_before and ROW_9 in [_plain(v) for v in xlsx_before]
+
+    _relabel(monkeypatch, "penalites_retard", "Taux des pénalités de retard")
+    assert _pdf_lines(inv_client, admin_token, facture["id"]) == pdf_before
+    assert _xlsx_values(inv_client, admin_token, facture["id"]) == xlsx_before
+
+    # A facture created after the change prints the new label.
+    new_row_9 = "Taux des pénalités de retard : " + FILLED["penalites_retard"]
+    later = _create(inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"])
+    later_pdf = _pdf_lines(inv_client, admin_token, later["id"])
+    assert new_row_9 in later_pdf and ROW_9 not in later_pdf
+    assert new_row_9 in [_plain(v) for v in _xlsx_values(inv_client, admin_token, later["id"])]
+
+    # A copy without stored labels (made before H8) still prints, with the registry's label of the day.
+    _drop_stored_lines(invitation_app, facture["id"])
+    old_copy_pdf = _pdf_lines(inv_client, admin_token, facture["id"])
+    assert new_row_9 in old_copy_pdf and ROW_9 not in old_copy_pdf
+    assert sum(line.startswith(BUILT_IN_NOTE_START) for line in old_copy_pdf) == 1
     _set_mentions(inv_client, admin_token, invitation_app, {})

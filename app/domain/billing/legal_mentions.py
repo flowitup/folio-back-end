@@ -10,6 +10,11 @@ devis, facture or both, so a line the accountant adds never needs code.
 A line prints only when its value is not blank: no label and no empty line otherwise.
 A document copies the company's lines when it is created (``issuer_legal_mentions``) and
 never again; a document created before this change has no copy and prints as before.
+
+The copy also keeps each line as it prints on that document, label and value together
+(``lines``, H8): a later change of the registry (a label, where a line prints, the order, a
+key dropped) never changes a document already created. A copy without ``lines`` (made before
+H8) reads the registry.
 """
 
 from __future__ import annotations
@@ -27,6 +32,10 @@ PRINTS_ON = (DEVIS, FACTURE, BOTH)
 MAX_LINE_LENGTH = 300
 EXTRA_LINES_KEY = "extra_lines"
 MAX_EXTRA_LINES = 5
+# H8 (PO ruling of 15:47Z on Q8, po-check-wave5.md; po.md §3.4): in a document's copy, the lines
+# as they print on it, each ``{key, label, value}`` in print order, written once at creation.
+# Never a registry key, so a company can never send it (normalize refuses unknown keys).
+PRINTED_LINES_KEY = "lines"
 
 
 @dataclass(frozen=True)
@@ -156,33 +165,55 @@ def normalize_legal_mentions(value: Any) -> dict[str, Any]:
     return result
 
 
-def snapshot_legal_mentions(company_mentions: Optional[Mapping[str, Any]]) -> dict[str, Any]:
-    """The copy a new document takes when it is created: a fresh dict, never None.
-
-    An empty dict still marks the document as new (it prints the new "Objet" rule).
-    """
-    return normalize_legal_mentions(dict(company_mentions or {}))
-
-
 def _prints_on(where: str, kind: BillingDocumentKind) -> bool:
     return where == BOTH or where == kind.value
 
 
-def printed_lines(mentions: Optional[Mapping[str, Any]], kind: BillingDocumentKind) -> list[str]:
-    """The legal lines a document of *kind* prints, in registry order, then its free lines."""
-    if not mentions:
-        return []
-    lines: list[str] = []
+def _registry_lines(mentions: Mapping[str, Any], kind: BillingDocumentKind) -> list[dict[str, str]]:
+    """The lines *mentions* print on a document of *kind* under today's registry: its keys in
+    registry order (with today's label), then the free lines; blank values never print."""
+    lines: list[dict[str, str]] = []
     for mention in LEGAL_MENTIONS:
         value = mentions.get(mention.key)
         if not isinstance(value, str) or not value.strip() or not _prints_on(mention.prints_on, kind):
             continue
-        lines.append(f"{mention.label} : {value.strip()}" if mention.label else value.strip())
+        lines.append({"key": mention.key, "label": mention.label, "value": value.strip()})
     for line in mentions.get(EXTRA_LINES_KEY) or ():
         text = line.get("text") if isinstance(line, Mapping) else None
         if isinstance(text, str) and text.strip() and _prints_on(line.get("prints_on", BOTH), kind):
-            lines.append(text.strip())
+            lines.append({"key": EXTRA_LINES_KEY, "label": "", "value": text.strip()})
     return lines
+
+
+def snapshot_legal_mentions(company_mentions: Optional[Mapping[str, Any]], kind: BillingDocumentKind) -> dict[str, Any]:
+    """The copy a new document of *kind* takes when it is created: a fresh dict, never None.
+
+    The company's filled values, plus ``lines``: each line as it prints on this document, its
+    French label stored with its value (H8). A document's kind never changes after creation.
+    A copy with no line still marks the document as new (it prints the new "Objet" rule).
+    """
+    values = normalize_legal_mentions(dict(company_mentions or {}))
+    return {**values, PRINTED_LINES_KEY: _registry_lines(values, kind)}
+
+
+def printed_lines(mentions: Optional[Mapping[str, Any]], kind: BillingDocumentKind) -> list[str]:
+    """The legal lines a document of *kind* prints: "<label> : <value>", or the value alone.
+
+    A copy made since H8 prints its stored ``lines`` as they are (label, order and kind as on
+    the day the document was created). A copy without them reads today's registry.
+    """
+    if not mentions:
+        return []
+    stored = mentions.get(PRINTED_LINES_KEY)
+    lines = stored if isinstance(stored, list) else _registry_lines(mentions, kind)
+    printed: list[str] = []
+    for line in lines:
+        value = line.get("value") if isinstance(line, Mapping) else None
+        if not isinstance(value, str) or not value.strip():
+            continue
+        label = line.get("label")
+        printed.append(f"{label} : {value.strip()}" if isinstance(label, str) and label else value.strip())
+    return printed
 
 
 def replaces_late_payment_note(mentions: Optional[Mapping[str, Any]], kind: BillingDocumentKind) -> bool:
