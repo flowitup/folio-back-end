@@ -665,6 +665,7 @@ class Container:
     # Project spent reader (labor + non-released_funds invoices)
     # -----------------------------------------------------------------------
     project_spent_reader: Optional[Any] = None  # SqlAlchemyProjectSpentReader
+    get_company_overview_usecase: Optional[Any] = None  # GetCompanyOverviewUseCase (S3-BE-11)
 
     # -----------------------------------------------------------------------
     # Bibliotheque repos + use-cases

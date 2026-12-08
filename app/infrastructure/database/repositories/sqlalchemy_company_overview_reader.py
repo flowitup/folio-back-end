@@ -1,0 +1,84 @@
+"""SQLAlchemy reads for the company overview (S3-BE-11): every read grouped by site.
+
+Each method delegates to the function the site routes already use, in its grouped form, so
+the company page and the site pages read one rule:
+
+- ``spend``     → ``SqlAlchemyProjectSpentReader.sum_spent_by_projects`` (``GET /projects``);
+- ``purses``    → ``SQLAlchemyInvoiceRepository.sum_funds_released_split_by_projects`` and
+  ``sum_spent_split_by_projects`` (the invoice-list meta's per-project methods wrap them);
+- ``refunds``   → ``SQLAlchemyInvoiceRepository.materials_services_refund_by_projects``
+  (the "Hoàn tiền" summary's per-row rule);
+- ``documents`` → the billing documents of the sites, one query, deserialized as the
+  billing repository does (TTC totals from the domain document).
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any, Dict, List
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.application.companies.overview import CompanyOverviewReaderPort, OverviewSite, PurseSums
+from app.application.projects.ports import ProjectSpent
+from app.domain.invoice.refund_channels import RefundLanes
+from app.infrastructure.adapters.sqlalchemy_invoice import SQLAlchemyInvoiceRepository
+from app.infrastructure.database.models.billing_document import BillingDocumentModel
+from app.infrastructure.database.models.project import ProjectModel
+from app.infrastructure.database.repositories.sqlalchemy_project_spent_reader import SqlAlchemyProjectSpentReader
+from app.infrastructure.database.serializers.billing_serializers import deserialize_orm_to_doc
+
+
+class SqlAlchemyCompanyOverviewReader(CompanyOverviewReaderPort):
+    def __init__(self, session: Session) -> None:
+        self._session = session
+        self._spent = SqlAlchemyProjectSpentReader(session)
+        self._invoices = SQLAlchemyInvoiceRepository(session)
+
+    def sites(self, company_id: UUID) -> List[OverviewSite]:
+        rows = (
+            self._session.query(ProjectModel.id, ProjectModel.name, ProjectModel.budget)
+            .filter(ProjectModel.company_id == company_id)
+            .all()
+        )
+        return [
+            OverviewSite(id=r.id, name=r.name, budget=Decimal(str(r.budget)) if r.budget is not None else None)
+            for r in rows
+        ]
+
+    def spend(self, project_ids: List[UUID]) -> Dict[UUID, ProjectSpent]:
+        return self._spent.sum_spent_by_projects(project_ids)
+
+    def purses(self, project_ids: List[UUID]) -> Dict[UUID, PurseSums]:
+        released = self._invoices.sum_funds_released_split_by_projects(project_ids)
+        spent = self._invoices.sum_spent_split_by_projects(project_ids)
+        zero = Decimal("0")
+        out: Dict[UUID, PurseSums] = {}
+        for pid in project_ids:
+            rel_company, rel_personal, cash = released.get(pid, (zero, zero, zero))
+            spent_company, spent_personal = spent.get(pid, (zero, zero))
+            out[pid] = PurseSums(
+                released_company=rel_company,
+                released_personal=rel_personal,
+                cash_advanced=cash,
+                spent_company=spent_company,
+                spent_personal=spent_personal,
+            )
+        return out
+
+    def refunds(self, project_ids: List[UUID]) -> Dict[UUID, RefundLanes]:
+        return self._invoices.materials_services_refund_by_projects(project_ids)
+
+    def documents(self, project_ids: List[UUID]) -> Dict[UUID, List[Any]]:
+        out: Dict[UUID, List[Any]] = {pid: [] for pid in project_ids}
+        if not project_ids:
+            return out
+        stmt = select(BillingDocumentModel).where(BillingDocumentModel.project_id.in_(project_ids))
+        for row in self._session.execute(stmt).scalars().all():
+            out.setdefault(row.project_id, []).append(deserialize_orm_to_doc(row))
+        return out
+
+    def reset(self) -> None:
+        self._session.rollback()
