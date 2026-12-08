@@ -12,8 +12,8 @@
   "rules": {
     "bank_credit_rule_a": {
       "decided": "Owner, 2026-12-08, card option A (Part D item 1); it replaces the rule of 2026-11-24",
-      "rule": "'Chưa giải ngân' = credit (project.budget) − manual releases − bank-refund releases − client payments ticked 'Ngân hàng đã hoàn cho khách'. A client payment (the automatic 'Khách đã trả' row of a paid facture) without the tick is not deducted. Cash advances are not releases. funds_released_total and the purses do not change.",
-      "figures": "credit = project.budget; drawn = invoices.bank_credit_drawn_total = Σ rows with bank_credit_drawn (kind manual or bank_refund, or client_payment ticked); client_paid = Σ client_payment rows; client_paid_bank_refunded = Σ ticked client_payment rows; remaining = credit − drawn, not clamped at zero."
+      "rule": "'Chưa giải ngân' = credit (project.budget) − manual releases − bank-refund releases − client payments ticked 'Ngân hàng đã hoàn cho khách'. A client payment (the automatic 'Khách đã trả' row of a paid facture) without the tick is not deducted. Cash advances are not releases. A manual release flagged 'Không phải tiền NH' (owner card 2026-12-08 13:57Z, option A) is not deducted. funds_released_total and the purses do not change.",
+      "figures": "credit = project.budget; drawn = invoices.bank_credit_drawn_total = Σ rows with bank_credit_drawn (kind manual not flagged not_bank_money, or bank_refund, or client_payment ticked); client_paid = Σ client_payment rows; client_paid_bank_refunded = Σ ticked client_payment rows; remaining = credit − drawn, not clamped at zero."
     },
     "budget_remaining": {
       "decided": "Owner (standing rule)",
@@ -43,6 +43,69 @@
     "cash": {"label": "Tiền mặt", "purse": null}
   },
   "cases": [
+    {
+      "id": "bank-credit-manual-not-bank-money",
+      "rule": "bank_credit_rule_a",
+      "title": "A 'Giải ngân' typed by hand and flagged 'Không phải tiền NH' (the owner's own money) is not deducted from the bank credit; the purses still count it",
+      "setup": {
+        "project": {"name": "Golden – Nhà phố Vitry", "address": "3 rue Pasteur, 94400 Vitry-sur-Seine", "budget": 185000.00},
+        "ledger": [
+          {
+            "type": "released_funds",
+            "issue_date": "2026-09-22",
+            "recipient_name": "Anh Minh",
+            "payment_method": "owner_pocket",
+            "not_bank_money": true,
+            "items": [{"description": "Tiền túi anh Minh cho công trình", "quantity": 1, "unit_price": 1500.00, "vat_rate": 0}]
+          },
+          {
+            "type": "released_funds",
+            "issue_date": "2026-10-01",
+            "recipient_name": "Ngân hàng",
+            "payment_method": "bank_transfer",
+            "items": [{"description": "Giải ngân đợt 1", "quantity": 1, "unit_price": 40000.00, "vat_rate": 0}]
+          },
+          {
+            "type": "released_funds",
+            "issue_date": "2026-10-02",
+            "recipient_name": "Anh Sơn",
+            "payment_method": "cash",
+            "is_cash_advance": true,
+            "items": [{"description": "Tạm ứng tiền mặt", "quantity": 1, "unit_price": 900.00, "vat_rate": 0}]
+          }
+        ],
+        "factures": [
+          {
+            "key": "f1",
+            "status": "paid",
+            "bank_refunded_client": true,
+            "issue_date": "2026-10-30",
+            "recipient_name": "Chị Claire Dubois",
+            "items": [{"description": "Đợt thanh toán 2", "quantity": "1", "unit_price": "20000", "vat_rate": "0"}]
+          }
+        ]
+      },
+      "api": {
+        "project": {"budget": 185000.00},
+        "invoices": {
+          "funds_released_total": 61500.00,
+          "bank_credit_drawn_total": 60000.00,
+          "bank_credit_manual_total": 41500.00,
+          "bank_credit_manual_drawn_total": 40000.00,
+          "bank_credit_manual_not_bank_total": 1500.00,
+          "rows": [
+            {"type": "released_funds", "total_amount": 1500.00, "source_billing_document": null, "is_cash_advance": false, "bank_credit_kind": "manual", "bank_credit_drawn": false, "bank_refunded_client": false, "not_bank_money": true},
+            {"type": "released_funds", "total_amount": 40000.00, "source_billing_document": null, "is_cash_advance": false, "bank_credit_kind": "manual", "bank_credit_drawn": true, "bank_refunded_client": false, "not_bank_money": false},
+            {"type": "released_funds", "total_amount": 900.00, "source_billing_document": null, "is_cash_advance": true, "bank_credit_kind": null, "bank_credit_drawn": false, "bank_refunded_client": false, "not_bank_money": false},
+            {"type": "released_funds", "total_amount": 20000.00, "source_billing_document": "f1", "is_cash_advance": false, "bank_credit_kind": "client_payment", "bank_credit_drawn": true, "bank_refunded_client": true, "not_bank_money": false}
+          ]
+        },
+        "billing_documents": {
+          "f1": {"status": "paid", "total_ttc": 20000.00}
+        }
+      },
+      "expected": {"credit": 185000.00, "drawn": 60000.00, "client_paid": 20000.00, "client_paid_bank_refunded": 20000.00, "remaining": 125000.00}
+    },
     {
       "id": "bank-credit-client-payment-not-ticked",
       "rule": "bank_credit_rule_a",

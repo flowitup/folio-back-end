@@ -69,6 +69,8 @@ def test_kinds_and_what_counts():
         client_payments_count=2,
         client_payments_refunded_total=Decimal("5000"),
         client_payments_refunded_count=1,
+        manual_drawn_total=Decimal("2200"),
+        manual_drawn_count=2,
     )
     assert sums.drawn_total == sums.manual_total + sums.bank_refund_total + sums.client_payments_refunded_total
 
@@ -91,3 +93,52 @@ def test_the_tick_survives_with_updates():
 
 def test_nothing_is_zero():
     assert sum_bank_credit([]) == BankCreditSums()
+
+
+def test_a_flagged_manual_row_is_not_drawn_and_nothing_else_can_be_flagged():
+    """S3-BE-10, "Không phải tiền NH": only a manual release typed by a user carries it."""
+    stamp = {"not_bank_money_at": NOW, "not_bank_money_by": uuid4()}
+    flagged = _row(InvoiceType.RELEASED_FUNDS, "1500", **stamp)
+    manual = _row(InvoiceType.RELEASED_FUNDS, "10000")
+    refund = _row(InvoiceType.RELEASED_FUNDS, "1000", refunds_invoice_id=uuid4(), is_auto_generated=True, **stamp)
+    ticked = _row(
+        InvoiceType.RELEASED_FUNDS,
+        "5000",
+        source_billing_document_id=uuid4(),
+        is_auto_generated=True,
+        bank_refunded_client_at=NOW,
+        **stamp,
+    )
+    orphan = _row(InvoiceType.RELEASED_FUNDS, "700", is_auto_generated=True, **stamp)
+    advance = _row(InvoiceType.RELEASED_FUNDS, "500", is_cash_advance=True, **stamp)
+    expense = _row(InvoiceType.OTHERS, "300", **stamp)
+
+    assert flagged.can_carry_not_bank_money and flagged.is_not_bank_money
+    assert flagged.bank_credit_kind == BankCreditKind.MANUAL and not flagged.counts_against_bank_credit
+    assert manual.can_carry_not_bank_money and not manual.is_not_bank_money and manual.counts_against_bank_credit
+    # A stale stamp on a row that cannot carry the flag is ignored: it never hides a draw.
+    for row in (refund, ticked, orphan, advance, expense):
+        assert not row.can_carry_not_bank_money and not row.is_not_bank_money
+    assert refund.counts_against_bank_credit and ticked.counts_against_bank_credit and orphan.counts_against_bank_credit
+
+    sums = sum_bank_credit([flagged, manual, refund, ticked, orphan, advance, expense])
+    assert sums.manual_total == Decimal("12200") and sums.manual_count == 3
+    assert sums.manual_not_bank_total == Decimal("1500") and sums.manual_not_bank_count == 1
+    assert sums.manual_drawn_total == Decimal("10700") and sums.manual_drawn_count == 2
+    assert sums.drawn_total == Decimal("16700") and sums.drawn_count == 4
+    assert sums.drawn_total == sums.manual_drawn_total + sums.bank_refund_total + sums.client_payments_refunded_total
+    assert sums.manual_total == sums.manual_drawn_total + sums.manual_not_bank_total
+    # The flag rides on the entity, so every with_updates() edit keeps it.
+    assert flagged.with_updates(recipient_name="Anh Minh").is_not_bank_money
+
+
+def test_cents_flagged_and_unflagged_on_one_site():
+    """po.md §14.8 G19 (TL M2): credit 50 000,00; 1 234,56 flagged; 2 000,10 not flagged."""
+    flagged = _row(InvoiceType.RELEASED_FUNDS, "1234.56", not_bank_money_at=NOW, not_bank_money_by=uuid4())
+    plain = _row(InvoiceType.RELEASED_FUNDS, "2000.10")
+    sums = sum_bank_credit([flagged, plain])
+    assert Decimal("50000.00") - sums.drawn_total == Decimal("47999.90")
+    assert (sums.manual_total, sums.manual_count) == (Decimal("3234.66"), 2)
+    assert (sums.manual_drawn_total, sums.manual_drawn_count) == (Decimal("2000.10"), 1)
+    assert (sums.manual_not_bank_total, sums.manual_not_bank_count) == (Decimal("1234.56"), 1)
+    assert sums.drawn_count == 1

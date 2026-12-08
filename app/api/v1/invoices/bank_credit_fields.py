@@ -19,6 +19,9 @@ BANK_CREDIT_META_FIELDS = (
     "bank_refund",
     "client_payments",
     "client_payments_refunded",
+    # S3-BE-10, the flag "Không phải tiền NH": manual rows deducted / not deducted.
+    "manual_drawn",
+    "manual_not_bank",
 )
 
 
@@ -60,10 +63,15 @@ def user_names(user_ids: Iterable[UUID]) -> dict[UUID, str]:
     return out
 
 
+_BY_FIELDS = ("bank_refunded_client_by", "not_bank_money_by")
+
+
 def enrich_bank_refunded_client_by_name(invoice_dicts: list[dict[str, Any]]) -> None:
-    """Fill ``bank_refunded_client_by_name`` on serialized invoices, one lookup for all."""
-    ids = {UUID(d["bank_refunded_client_by"]) for d in invoice_dicts if d.get("bank_refunded_client_by")}
+    """Fill ``bank_refunded_client_by_name`` and ``not_bank_money_by_name`` (S3-BE-10)
+    on serialized invoices, one lookup for all."""
+    ids = {UUID(d[f]) for d in invoice_dicts for f in _BY_FIELDS if d.get(f)}
     names = user_names(ids)
     for d in invoice_dicts:
-        by = d.get("bank_refunded_client_by")
-        d["bank_refunded_client_by_name"] = names.get(UUID(by)) if by else None
+        for f in _BY_FIELDS:
+            by = d.get(f)
+            d[f"{f}_name"] = names.get(UUID(by)) if by else None

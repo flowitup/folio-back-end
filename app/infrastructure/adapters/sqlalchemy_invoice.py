@@ -112,6 +112,8 @@ def _model_to_entity(m: InvoiceModel) -> Invoice:
         highlight_color=m.highlight_color,
         bank_refunded_client_at=m.bank_refunded_client_at,
         bank_refunded_client_by=m.bank_refunded_client_by,
+        not_bank_money_at=m.not_bank_money_at,
+        not_bank_money_by=m.not_bank_money_by,
     )
 
 
@@ -198,6 +200,8 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
             highlight_color=invoice.highlight_color,
             bank_refunded_client_at=invoice.bank_refunded_client_at,
             bank_refunded_client_by=invoice.bank_refunded_client_by,
+            not_bank_money_at=invoice.not_bank_money_at,
+            not_bank_money_by=invoice.not_bank_money_by,
         )
 
     def find_by_id(self, invoice_id: UUID) -> Optional[Invoice]:
@@ -255,6 +259,8 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
         # (FundsReleaseAdapter.sync_funds_release when a facture's amount changes).
         model.bank_refunded_client_at = invoice.bank_refunded_client_at
         model.bank_refunded_client_by = invoice.bank_refunded_client_by
+        model.not_bank_money_at = invoice.not_bank_money_at
+        model.not_bank_money_by = invoice.not_bank_money_by
         self._session.commit()
         return _model_to_entity(model)
 

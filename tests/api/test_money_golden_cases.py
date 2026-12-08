@@ -196,6 +196,9 @@ def build_case(world: Json, case: Json) -> Json:
             body["service_month"] = f"{row['service_month']}-01"
         if row.get("is_cash_advance"):
             body["is_cash_advance"] = True
+        if row.get("not_bank_money"):
+            # The flag "Không phải tiền NH" on a manual release (S3-BE-10), set on create.
+            body["not_bank_money"] = True
         created = api.call("POST", f"/api/v1/projects/{pid}/invoices", body, expect=201)
         if row.get("bank_refund"):
             # The expense is marked refunded by the bank: the API books its bank-refund release.
@@ -253,6 +256,7 @@ _ROW_FIELDS: dict[str, Callable[[Json, Json], Any]] = {
     "bank_credit_kind": lambda row, ids: row["bank_credit_kind"],
     "bank_credit_drawn": lambda row, ids: bool(row["bank_credit_drawn"]),
     "bank_refunded_client": lambda row, ids: row["bank_refunded_client_at"] is not None,
+    "not_bank_money": lambda row, ids: bool(row["not_bank_money"]),
 }
 
 
@@ -376,7 +380,11 @@ def bank_credit_rule_a(api: Json) -> Json:
             continue
         kind = "client_payment" if r["source_billing_document"] else r["bank_credit_kind"]
         assert r["bank_credit_kind"] == kind, r
-        assert r["bank_credit_drawn"] == (kind != "client_payment" or r["bank_refunded_client"]), r
+        # S3-BE-10: a manual release flagged "Không phải tiền NH" is not drawn.
+        flagged = bool(r.get("not_bank_money"))
+        assert not flagged or kind == "manual", r
+        drawn_row = r["bank_refunded_client"] if kind == "client_payment" else not flagged
+        assert r["bank_credit_drawn"] == drawn_row, r
     drawn = sum((r["total_amount"] for r in releases if r["bank_credit_drawn"]), ZERO)
     assert api["invoices"]["bank_credit_drawn_total"] == drawn
     clients = [r for r in releases if r["source_billing_document"]]

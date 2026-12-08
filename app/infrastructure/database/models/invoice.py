@@ -161,6 +161,17 @@ class InvoiceModel(Base):
         nullable=True,
     )
 
+    # Flag "Không phải tiền NH" on a manual "Giải ngân" row (owner card 13:57Z, option A):
+    # when and by whom. NULL = not flagged (bank money); existing rows are not flagged.
+    # Only valid on manual releases (enforced at the application layer). A flagged row
+    # is not deducted from "Chưa giải ngân"; the purses do not change.
+    not_bank_money_at = Column(DateTime(timezone=True), nullable=True)
+    not_bank_money_by = Column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_invoices_not_bank_money_by"),
+        nullable=True,
+    )
+
     project = relationship("ProjectModel", foreign_keys=[project_id])
     creator = relationship("UserModel", foreign_keys=[created_by])
     payment_method = relationship("PaymentMethodModel", foreign_keys=[payment_method_id])

@@ -102,6 +102,13 @@ class InvoiceResponse:
     bank_refunded_client_at: Optional[str] = None
     bank_refunded_client_by: Optional[str] = None
     bank_refunded_client_by_name: Optional[str] = None
+    # Flag "Không phải tiền NH" on a manual "Giải ngân" row (S3-BE-10): the boolean, then
+    # ISO 8601 UTC time, user id, and that user's name (enriched by the route; None here).
+    # A flagged row answers bank_credit_drawn False; bank_credit_kind stays 'manual'.
+    not_bank_money: bool = False
+    not_bank_money_at: Optional[str] = None
+    not_bank_money_by: Optional[str] = None
+    not_bank_money_by_name: Optional[str] = None
 
     @classmethod
     def from_entity(cls, inv: Invoice) -> "InvoiceResponse":
@@ -152,5 +159,10 @@ class InvoiceResponse:
             bank_refunded_client_at=_utc_isoformat_or_none(inv.bank_refunded_client_at),
             bank_refunded_client_by=(
                 str(inv.bank_refunded_client_by) if inv.bank_refunded_client_by is not None else None
+            ),
+            not_bank_money=inv.is_not_bank_money,
+            not_bank_money_at=_utc_isoformat_or_none(inv.not_bank_money_at) if inv.is_not_bank_money else None,
+            not_bank_money_by=(
+                str(inv.not_bank_money_by) if inv.is_not_bank_money and inv.not_bank_money_by is not None else None
             ),
         )

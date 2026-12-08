@@ -140,6 +140,12 @@ class Invoice:
     # client-payment row; it lives and dies with that row (see FundsReleaseAdapter).
     bank_refunded_client_at: Optional[datetime] = None
     bank_refunded_client_by: Optional[UUID] = None
+    # Flag "Không phải tiền NH" on a manual "Giải ngân" row (owner card 13:57Z, option A):
+    # when and by whom. Both None = not flagged (bank money). Only ever set on a row
+    # where ``can_carry_not_bank_money`` holds; a flagged row is not deducted from
+    # "Chưa giải ngân". Purses and funds_released_total do not change.
+    not_bank_money_at: Optional[datetime] = None
+    not_bank_money_by: Optional[UUID] = None
 
     @property
     def total_amount(self) -> Decimal:
@@ -167,14 +173,31 @@ class Invoice:
 
     @property
     def counts_against_bank_credit(self) -> bool:
-        """True when the row lowers "Chưa giải ngân" (rule A): a manual or bank-refund
-        release, or a client payment ticked "Ngân hàng đã hoàn cho khách"."""
+        """True when the row lowers "Chưa giải ngân" (rule A): a manual release not flagged
+        "Không phải tiền NH", a bank-refund release, or a client payment ticked
+        "Ngân hàng đã hoàn cho khách"."""
         kind = self.bank_credit_kind
         if kind is None:
             return False
         if kind == BankCreditKind.CLIENT_PAYMENT:
             return self.bank_refunded_client_at is not None
+        if kind == BankCreditKind.MANUAL:
+            return not self.is_not_bank_money
         return True
+
+    @property
+    def can_carry_not_bank_money(self) -> bool:
+        """True for a "Giải ngân" typed by a user: a release, not a cash advance, not automatic.
+
+        Client payments, bank-refund releases and orphaned automatic releases cannot carry
+        the flag "Không phải tiền NH" (nobody may edit an automatic row today).
+        """
+        return self.type == InvoiceType.RELEASED_FUNDS and not self.is_cash_advance and not self.is_auto_generated
+
+    @property
+    def is_not_bank_money(self) -> bool:
+        """The flag "Không phải tiền NH" as the API shows it: set, and on a row that can carry it."""
+        return self.not_bank_money_at is not None and self.can_carry_not_bank_money
 
     @property
     def ledger_type(self) -> InvoiceType:
