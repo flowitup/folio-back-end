@@ -810,6 +810,11 @@ def _not_yet_invoiced_to_json(parts) -> Optional[dict]:
     }
 
 
+def _document_steps_to_json(steps) -> dict:
+    """Design gate C5: each step of the documents line with its count and TTC total on the cent."""
+    return {name: {"count": count, "total": money(total)} for name, (total, count) in steps.items()}
+
+
 @billing_documents_bp.route("/projects/<project_id>/billing-documents", methods=["GET"])
 @openapi_doc(
     summary="List all billing documents linked to a project (project:read required)",
@@ -846,4 +851,5 @@ def list_project_billing_documents(project_id: str):
     # carries no client-invoice figure, so the key is absent (po §4 "Who").
     if result.shows_receivables:
         body["not_yet_invoiced"] = _not_yet_invoiced_to_json(result.not_yet_invoiced)
+        body["summary"] = _document_steps_to_json(result.summary)
     return jsonify(body)

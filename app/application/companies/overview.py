@@ -36,7 +36,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 from uuid import UUID
 
 from app.application.projects.ports import ProjectSpent
-from app.domain.billing.receivables import document_step, overdue_days
+from app.domain.billing.receivables import DOCUMENT_STEPS, document_step, document_steps, overdue_days
 from app.domain.invoice.purses import company_purse_balance, personal_purse_balance
 from app.domain.invoice.refund_channels import RefundLanes
 from app.domain.time import business_today
@@ -45,7 +45,6 @@ logger = logging.getLogger(__name__)
 
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
-DOCUMENT_STEPS = ("accepted_quotes", "draft", "sent_not_due", "overdue", "paid", "cancelled")
 
 T = TypeVar("T")
 
@@ -298,10 +297,8 @@ class GetCompanyOverviewUseCase:
             t.personal_above = _add(t.personal_above, personal)
         elif personal < 0:
             t.personal_below = _add(t.personal_below, personal)
-        for doc in docs:
-            step = document_step(doc, today)
-            if step is not None:
-                t.steps[step] = _add(t.steps[step], doc.total_ttc)
+        for name, (total, count) in document_steps(docs, today).items():
+            t.steps[name] = (t.steps[name][0] + total, t.steps[name][1] + count)
 
     @staticmethod
     def _totals(t: _Totals, site_count: int) -> Dict[str, Any]:

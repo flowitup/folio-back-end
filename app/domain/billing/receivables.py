@@ -23,6 +23,8 @@ from typing import Iterable, Optional, Protocol
 
 UNPAID_FACTURE_STATUSES = frozenset({"sent", "overdue"})
 ZERO = Decimal("0")
+# The steps of the quote → invoice → paid line, in reading order (§17.7, diagram 2).
+DOCUMENT_STEPS = ("accepted_quotes", "draft", "sent_not_due", "overdue", "paid", "cancelled")
 
 
 class _Document(Protocol):
@@ -109,3 +111,15 @@ def document_step(doc: _Document, today: date) -> Optional[str]:
     if status in ("draft", "paid", "cancelled"):
         return status
     return None
+
+
+def document_steps(documents: Iterable[_Document], today: date) -> dict[str, tuple[Decimal, int]]:
+    """Every step of :data:`DOCUMENT_STEPS` with the TTC total and count of its documents (zeros
+    included): one site's ``totals.documents`` of the company overview (design gate C5)."""
+    steps = {name: (ZERO, 0) for name in DOCUMENT_STEPS}
+    for doc in documents:
+        step = document_step(doc, today)
+        if step is not None:
+            total, count = steps[step]
+            steps[step] = (total + doc.total_ttc, count + 1)
+    return steps

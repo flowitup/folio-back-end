@@ -23,7 +23,7 @@ from app.application.billing.ports import (
 from app.domain.billing.exceptions import ForbiddenBillingDocumentError
 from app.domain.companies.roles import CompanyRole
 from app.domain.time import business_today
-from app.domain.billing.receivables import not_yet_invoiced_parts
+from app.domain.billing.receivables import document_steps, not_yet_invoiced_parts
 
 
 class ListProjectBillingDocumentsUseCase:
@@ -75,6 +75,7 @@ class ListProjectBillingDocumentsUseCase:
             documents=[ProjectBillingDocumentSummary.from_entity(d, today) for d in docs],
             shows_receivables=shows_receivables,
             not_yet_invoiced=not_yet_invoiced_parts(all_docs) if shows_receivables else None,
+            summary=document_steps(all_docs, today) if shows_receivables else None,
         )
 
     def _is_company_admin(self, project_id: UUID, user_id: UUID) -> bool:

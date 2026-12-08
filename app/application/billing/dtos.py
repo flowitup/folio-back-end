@@ -458,6 +458,8 @@ class ProjectBillingDocumentList:
     documents: list[ProjectBillingDocumentSummary]
     shows_receivables: bool = False
     not_yet_invoiced: Optional[NotYetInvoiced] = None
+    # Design gate C5: the site's documents by step (count, TTC), for the same callers as Q3.
+    summary: Optional[dict[str, tuple[Decimal, int]]] = None
 
 
 # ---------------------------------------------------------------------------

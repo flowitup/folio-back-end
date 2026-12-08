@@ -275,6 +275,26 @@ class NotYetInvoicedSchema(BaseModel):
     amount: float
 
 
+class DocumentStepSchema(BaseModel):
+    """One step of the documents line: how many documents and their TTC total on the cent."""
+
+    count: int
+    total: float
+
+
+class ProjectBillingDocumentsSummarySchema(BaseModel):
+    """The site's documents by step (design gate C5), the same function as the company overview's
+    ``totals.documents``: accepted devis, then the factures by step; "sent_not_due" and "overdue"
+    together are what the client still owes, overdue on the business day (Europe/Paris)."""
+
+    accepted_quotes: DocumentStepSchema
+    draft: DocumentStepSchema
+    sent_not_due: DocumentStepSchema
+    overdue: DocumentStepSchema
+    paid: DocumentStepSchema
+    cancelled: DocumentStepSchema
+
+
 class ProjectBillingDocumentListResponse(BaseModel):
     """The documents of a site the caller may open. ``not_yet_invoiced`` is present only for
     an administrator of the site's company (or platform ops), null when the site has no
@@ -282,3 +302,4 @@ class ProjectBillingDocumentListResponse(BaseModel):
 
     billing_documents: list[ProjectBillingDocumentItemSchema]
     not_yet_invoiced: Optional[NotYetInvoicedSchema] = None
+    summary: Optional[ProjectBillingDocumentsSummarySchema] = None

@@ -63,6 +63,7 @@ def test_admin_reads_q3_and_due_dates_member_gets_no_q3(
     first = inv_client.get(url, headers=_auth(admin_token))
     assert first.status_code == 200, first.get_data(as_text=True)
     assert "not_yet_invoiced" in first.get_json() and first.get_json()["not_yet_invoiced"] is None
+    assert first.get_json()["summary"]["accepted_quotes"] == {"count": 0, "total": 0.0}
 
     devis = _create(inv_client, admin_token, company_id, receivables_site, "devis", "1000")
     _status(inv_client, admin_token, devis, "sent")
@@ -80,10 +81,15 @@ def test_admin_reads_q3_and_due_dates_member_gets_no_q3(
     assert items[devis]["payment_due_date"] is None
     # A draft facture and a devis are never overdue (rule B12); the key is on every item.
     assert items[facture]["overdue_days"] is None and items[devis]["overdue_days"] is None
+    # Design gate C5: the documents by step; the draft devis is no step, the draft facture is "draft".
+    summary = as_admin["summary"]
+    assert summary["accepted_quotes"] == {"count": 1, "total": 1200.0}
+    assert summary["draft"] == {"count": 1, "total": 360.0}
+    assert summary["sent_not_due"] == summary["overdue"] == {"count": 0, "total": 0.0}
 
     as_member = inv_client.get(url, headers=_auth(member_token))
     assert as_member.status_code == 200, as_member.get_data(as_text=True)
-    assert "not_yet_invoiced" not in as_member.get_json()
+    assert "not_yet_invoiced" not in as_member.get_json() and "summary" not in as_member.get_json()
     assert as_member.get_json()["billing_documents"] == []
 
 
@@ -107,4 +113,12 @@ def test_the_list_answer_is_in_the_openapi_document(inv_client):
     assert ref.endswith("/ProjectBillingDocumentListResponse")
     components = doc["components"]["schemas"]
     assert set(components["NotYetInvoicedSchema"]["properties"]) == {"accepted_total", "invoiced_total", "amount"}
+    assert set(components["ProjectBillingDocumentsSummarySchema"]["properties"]) == {
+        "accepted_quotes",
+        "draft",
+        "sent_not_due",
+        "overdue",
+        "paid",
+        "cancelled",
+    }
     assert {"payment_due_date", "overdue_days"} <= set(components["ProjectBillingDocumentItemSchema"]["properties"])

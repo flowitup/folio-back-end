@@ -177,3 +177,27 @@ def test_not_overdue_on_or_before_the_due_date(site):
             d.document_number: d for d in _usecase(site, today=day).execute_list(site.project.id, site.admin).documents
         }
         assert docs["FAC-2"].overdue_days is None
+
+
+def _steps(summary):
+    return {name: (str(total), count) for name, (total, count) in summary.items()}
+
+
+def test_admin_gets_the_documents_by_step_on_the_business_day(site):
+    """Design gate C5, the overview's ``totals.documents`` for one site: a sent devis is no step."""
+    before = _usecase(site).execute_list(site.project.id, site.admin).summary
+    assert _steps(before) == {
+        "accepted_quotes": ("185000.00", 2),
+        "draft": ("0", 0),
+        "sent_not_due": ("57933.64", 1),
+        "overdue": ("0", 0),
+        "paid": ("100000.00", 1),
+        "cancelled": ("5000.00", 1),
+    }
+    late = _usecase(site, today=date(2027, 1, 10)).execute_list(site.project.id, site.admin).summary
+    assert _steps(late)["overdue"] == ("57933.64", 1) and _steps(late)["sent_not_due"] == ("0", 0)
+
+
+def test_no_summary_for_a_manager_or_member(site):
+    assert _usecase(site).execute_list(site.project.id, site.manager).summary is None
+    assert _usecase(site).execute_list(site.project.id, site.member).summary is None
