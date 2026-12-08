@@ -23,11 +23,12 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, List, Optional
 from uuid import UUID
 
 from flask import jsonify
 from flask_jwt_extended import jwt_required
+from pydantic import BaseModel
 
 from app.api.openapi import openapi_doc
 from app.api.v1.companies import companies_bp
@@ -36,6 +37,147 @@ from wiring import get_container
 
 _CENT = Decimal("0.01")
 _DISPLAY_NUMBERS = frozenset({"used_pct"})
+
+
+class OverviewCountTotal(BaseModel):
+    count: int
+    total: str
+
+
+class OverviewTotalSites(BaseModel):
+    total: str
+    site_count: int
+
+
+class OverviewLane(BaseModel):
+    total: str
+    count: int
+
+
+class OverviewLaneTotal(BaseModel):
+    total: str
+    count: int
+    site_count: int
+
+
+class OverviewMonthAmount(BaseModel):
+    month: str
+    amount: str
+
+
+class OverviewLaborUnpaid(BaseModel):
+    total: str
+    by_month: List[OverviewMonthAmount]
+
+
+class OverviewSiteBudget(BaseModel):
+    total: Optional[str]
+    spent: str
+    remaining: Optional[str]
+    used_pct: Optional[float]
+
+
+class OverviewOverdue(BaseModel):
+    count: int
+    total: str
+    max_days: Optional[int]
+
+
+class OverviewSiteClientOwed(BaseModel):
+    overdue: OverviewOverdue
+    not_due: OverviewCountTotal
+    all: OverviewCountTotal
+
+
+class OverviewRefunds(BaseModel):
+    company_owes: OverviewLane
+    bank_owes: OverviewLane
+
+
+class OverviewPurses(BaseModel):
+    company: str
+    personal: str
+
+
+class OverviewSiteResponse(BaseModel):
+    """One site; ``status`` is "ok" or "failed" (then every figure is null)."""
+
+    id: str
+    name: str
+    status: str
+    budget: Optional[OverviewSiteBudget]
+    personal_spent: Optional[str]
+    labor_unpaid: Optional[OverviewLaborUnpaid]
+    client_owed: Optional[OverviewSiteClientOwed]
+    refunds: Optional[OverviewRefunds]
+    purses: Optional[OverviewPurses]
+
+
+class OverviewTotalsBudget(BaseModel):
+    total: str
+    spent: str
+    spent_on_budgeted: str
+    remaining: str
+    used_pct: Optional[float]
+    site_count: int
+    budgeted_site_count: int
+
+
+class OverviewTotalsClientOwed(BaseModel):
+    overdue: OverviewCountTotal
+    not_due: OverviewCountTotal
+    all: OverviewCountTotal
+
+
+class OverviewTotalsRefunds(BaseModel):
+    company_owes: OverviewLaneTotal
+    bank_owes: OverviewLaneTotal
+
+
+class OverviewPurseSplit(BaseModel):
+    above_zero: OverviewTotalSites
+    below_zero: OverviewTotalSites
+
+
+class OverviewFundBalances(BaseModel):
+    company_purse: OverviewPurseSplit
+    personal_purse: OverviewPurseSplit
+
+
+class OverviewDocuments(BaseModel):
+    accepted_quotes: OverviewCountTotal
+    draft: OverviewCountTotal
+    sent_not_due: OverviewCountTotal
+    overdue: OverviewCountTotal
+    paid: OverviewCountTotal
+    cancelled: OverviewCountTotal
+
+
+class OverviewTotalsResponse(BaseModel):
+    site_count: int
+    budget: OverviewTotalsBudget
+    personal_spent: OverviewTotalSites
+    labor_unpaid: OverviewLaborUnpaid
+    client_owed: OverviewTotalsClientOwed
+    refunds: OverviewTotalsRefunds
+    fund_balances: OverviewFundBalances
+    documents: OverviewDocuments
+
+
+class OverviewFailedSite(BaseModel):
+    id: str
+    name: str
+
+
+class CompanyOverviewResponse(BaseModel):
+    """``totals`` is null while a site is failed."""
+
+    company_id: str
+    as_of: str
+    site_count: int
+    failed_sites: List[OverviewFailedSite]
+    totals: Optional[OverviewTotalsResponse]
+    sites: List[OverviewSiteResponse]
 
 
 def _json(value: Any, key: str = "") -> Any:
@@ -55,6 +197,7 @@ def _json(value: Any, key: str = "") -> Any:
 @companies_bp.route("/companies/<company_id>/overview", methods=["GET"])
 @openapi_doc(
     summary="Company overview: tiles, one row per site and the total row (company admin)",
+    responses={200: CompanyOverviewResponse},
     tags=["companies"],
 )
 @jwt_required()
@@ -66,7 +209,7 @@ def get_company_overview(company_id: str):
             jsonify({"error": "ServiceUnavailable", "message": "The company's figures cannot be computed now."}),
             503,
         )
-    return jsonify(
+    body = CompanyOverviewResponse.model_validate(
         {
             "company_id": str(overview.company_id),
             "as_of": overview.as_of.isoformat(),
@@ -76,3 +219,4 @@ def get_company_overview(company_id: str):
             "sites": _json(overview.sites),
         }
     )
+    return jsonify(body.model_dump())
