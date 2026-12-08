@@ -57,6 +57,22 @@ class CompanyModel(Base):
     # Navigation sections the company hides for its members (list of section keys).
     hidden_sections = Column(JSON, nullable=False, default=list, server_default="[]")
 
+    # "Mặc định khi trả lương" (S3-BE-2, po.md §2.2): the payment method preselected when
+    # wages are paid (single dialog, phone pay sheets, "Trả cả tháng"). Null = nothing
+    # preselected, as before. An archived (inactive) default counts as none, and archiving
+    # it clears it. use_alter: payment_methods.company_id points back here, a cycle that
+    # create_all / drop_all can only order with the key added by ALTER (inline on SQLite).
+    default_payment_method_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "payment_methods.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_companies_default_payment_method_id",
+        ),
+        nullable=True,
+    )
+
     # Audit
     created_by = Column(
         UUID(as_uuid=True),

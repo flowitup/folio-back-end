@@ -40,6 +40,28 @@ def _err(error: str, message: str, status: int) -> tuple[Response, int]:
     return jsonify({"error": error, "message": message}), status
 
 
+def _default_adapter():
+    from app import db
+    from app.infrastructure.adapters.sqlalchemy_company_default_payment_method import (
+        SQLAlchemyCompanyDefaultPaymentMethod,
+    )
+
+    return SQLAlchemyCompanyDefaultPaymentMethod(db.session)
+
+
+def _default_method_id(company_id: UUID):
+    """The company's wage default (an archived one counts as none), or None."""
+    return _default_adapter().get(company_id)
+
+
+def _clear_default_if(company_id: UUID, method_id: UUID) -> None:
+    """Archiving or deleting the wage default clears it (po.md §2.2)."""
+    from app import db
+
+    _default_adapter().clear_if(company_id, method_id)
+    db.session.commit()
+
+
 # ---------------------------------------------------------------------------
 # GET /companies/<company_id>/payment-methods
 # ---------------------------------------------------------------------------
@@ -75,6 +97,10 @@ def list_payment_methods(company_id: str):
         return _err("not_found", "Company not found or access denied", 404)
 
     items = [dataclasses.asdict(r) for r in results]
+    # "Mặc định khi trả lương" (S3-BE-2): the clients need no second call to preselect it.
+    default_id = _default_method_id(company_uuid)
+    for item in items:
+        item["is_default"] = default_id is not None and item["id"] == default_id
     resp = jsonify({"items": items})
     resp.headers["Cache-Control"] = "no-cache, must-revalidate"
     return resp
@@ -225,7 +251,11 @@ def update_payment_method(company_id: str, payment_method_id: str):
             409,
         )
 
-    return jsonify(dataclasses.asdict(result))
+    if not result.is_active:
+        _clear_default_if(company_uuid, method_uuid)
+    d = dataclasses.asdict(result)
+    d["is_default"] = _default_method_id(company_uuid) == result.id
+    return jsonify(d)
 
 
 # ---------------------------------------------------------------------------
@@ -278,4 +308,5 @@ def delete_payment_method(company_id: str, payment_method_id: str):
             409,
         )
 
+    _clear_default_if(company_uuid, method_uuid)
     return "", 204

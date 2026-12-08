@@ -9,7 +9,7 @@ Security notes:
 from __future__ import annotations
 
 import dataclasses
-from typing import Tuple
+from typing import Optional, Tuple
 from uuid import UUID
 
 from flask import Response, g, jsonify, request
@@ -279,15 +279,37 @@ def update_company(company_id: str):
     )
 
     from app import db
+    from app.infrastructure.adapters.sqlalchemy_company_default_payment_method import (
+        InvalidDefaultPaymentMethodError,
+        SQLAlchemyCompanyDefaultPaymentMethod,
+    )
+
+    default_method = SQLAlchemyCompanyDefaultPaymentMethod(db.session)
+    if "default_payment_method_id" in payload:
+        # Staged before the company update, which commits both; refused first, so a bad
+        # method saves nothing. The right is the one that edits payment methods (admin).
+        try:
+            default_method.set(company_uuid, body.default_payment_method_id)
+        except InvalidDefaultPaymentMethodError as exc:
+            db.session.rollback()
+            return _err("ValidationError", str(exc), 400)
 
     try:
         result = get_container().update_company_usecase.execute(inp, db.session)
     except CompanyNotFoundError:
+        db.session.rollback()
         return _err("NotFound", f"Company {company_id} not found", 404)
     except ForbiddenCompanyError:
+        db.session.rollback()
         return _err("Forbidden", "Admin permission required", 403)
 
-    return jsonify(_company_to_dict(result, caller_id))
+    d = _company_to_dict(result, caller_id)
+    d["default_payment_method_id"] = _str_or_none(default_method.get(company_uuid))
+    return jsonify(d)
+
+
+def _str_or_none(value) -> Optional[str]:
+    return str(value) if value is not None else None
 
 
 # ---------------------------------------------------------------------------

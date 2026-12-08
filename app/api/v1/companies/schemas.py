@@ -153,6 +153,9 @@ class UpdateCompanyRequest(_StrictBase):
     prefix_override: Optional[str] = Field(None, pattern=r"^[A-Z0-9]{1,8}$")
     # Sections hidden from every member's navigation; [] shows all, absent leaves unchanged.
     hidden_sections: Optional[list[str]] = None
+    # "Mặc định khi trả lương" (S3-BE-2, po.md §2.2): an active payment method of this
+    # company; an explicit null clears it, an absent key leaves it unchanged.
+    default_payment_method_id: Optional[UUID] = None
 
     @field_validator("hidden_sections", mode="after")
     @classmethod
