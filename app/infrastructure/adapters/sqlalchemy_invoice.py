@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.application.invoice.dtos import money
 from app.application.invoice.ports import IInvoiceRepository, LaborPaymentsMonthRow, LaborPaymentsWorkerRow
 from app.domain.entities.invoice import Invoice, InvoiceType, RefundableStatus, SettledVia
+from app.domain.invoice.refund_channels import RefundLanes, bank_still_owes, company_still_owes
 from app.domain.exceptions.invoice_exceptions import (
     InvoiceNotFoundError,
     InvoiceNumberConflictError,
@@ -80,6 +81,14 @@ def _project_company_id(session: Session, project_id: UUID) -> Optional[UUID]:
 
     row = session.query(ProjectModel.company_id).filter_by(id=project_id).first()
     return row[0] if row and row[0] else None
+
+
+def _company_by_project(session: Session, project_ids: List[UUID]) -> dict:
+    """Map each project id to its company id (None without one), in one query."""
+    from app.infrastructure.database.models.project import ProjectModel
+
+    rows = session.query(ProjectModel.id, ProjectModel.company_id).filter(ProjectModel.id.in_(project_ids)).all()
+    return {row[0]: row[1] for row in rows}
 
 
 def _model_to_entity(m: InvoiceModel) -> Invoice:
@@ -492,35 +501,50 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
 
         Invariant: company_total + personal_total == sum_funds_released(project_id).
         """
-        company_id = _project_company_id(self._session, project_id)
-        personal_paid_ids: set[UUID] = set()
-        company_paid_ids: set[UUID] = set()
-        if company_id is not None:
-            personal_paid_ids = load_personal_method_ids(self._session, [company_id]).get(company_id, set())
-            company_paid_ids = load_company_paid_method_ids(self._session, [company_id]).get(company_id, set())
+        zero = Decimal("0")
+        return self.sum_funds_released_split_by_projects([project_id]).get(project_id, (zero, zero, zero))
 
+    def sum_funds_released_split_by_projects(
+        self, project_ids: List[UUID]
+    ) -> dict[UUID, tuple[Decimal, Decimal, Decimal]]:
+        """``sum_funds_released_split`` for many projects in one pass (S3-BE-11).
+
+        The per-project method is this one with a single id, so the invoice-list meta and
+        the company overview read one rule. Each project is classified with its own
+        company's payment methods; a project with no released funds maps to zeros.
+        """
+        zero = Decimal("0")
+        if not project_ids:
+            return {}
+        company_by_project = _company_by_project(self._session, project_ids)
+        company_ids = {cid for cid in company_by_project.values() if cid is not None}
+        personal_by_company = load_personal_method_ids(self._session, company_ids)
+        company_paid_by_company = load_company_paid_method_ids(self._session, company_ids)
+
+        sums = {pid: [zero, zero, zero] for pid in project_ids}
         rows = (
             self._session.query(InvoiceModel)
             .filter(
-                InvoiceModel.project_id == project_id,
+                InvoiceModel.project_id.in_(project_ids),
                 InvoiceModel.type == InvoiceType.RELEASED_FUNDS.value,
             )
             .all()
         )
-        company_total = Decimal("0")
-        personal_total = Decimal("0")
-        cash_advanced_total = Decimal("0")
         for m in rows:
+            company_id = company_by_project.get(m.project_id)
+            personal_paid_ids = personal_by_company.get(company_id, set()) if company_id is not None else set()
+            company_paid_ids = company_paid_by_company.get(company_id, set()) if company_id is not None else set()
+            bucket = sums.setdefault(m.project_id, [zero, zero, zero])
             amount = _items_total(m.items)
             if m.is_cash_advance:
-                cash_advanced_total += amount
+                bucket[2] += amount
             elif m.payment_method_id is not None and m.payment_method_id in personal_paid_ids:
-                personal_total += amount
+                bucket[1] += amount
             elif m.refunds_invoice_id is not None and m.payment_method_id not in company_paid_ids:
-                personal_total += amount
+                bucket[1] += amount
             else:
-                company_total += amount
-        return company_total, personal_total, cash_advanced_total
+                bucket[0] += amount
+        return {pid: (b[0], b[1], b[2]) for pid, b in sums.items()}
 
     def sum_spent_split(self, project_id: UUID) -> tuple[Decimal, Decimal]:
         """Compute (company_spent_total, personal_spent_total) in a single scan.
@@ -532,24 +556,37 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
         sum_company_spent / sum_personal_spent — see those docstrings for the
         full per-bucket rules (refund-nets-down, is_active ignored, etc.).
         """
-        company_id = _project_company_id(self._session, project_id)
-        company_paid_ids: set[UUID] = set()
-        personal_paid_ids: set[UUID] = set()
-        if company_id is not None:
-            company_paid_ids = load_company_paid_method_ids(self._session, [company_id]).get(company_id, set())
-            personal_paid_ids = load_personal_method_ids(self._session, [company_id]).get(company_id, set())
+        zero = Decimal("0")
+        return self.sum_spent_split_by_projects([project_id]).get(project_id, (zero, zero))
 
+    def sum_spent_split_by_projects(self, project_ids: List[UUID]) -> dict[UUID, tuple[Decimal, Decimal]]:
+        """``sum_spent_split`` for many projects in one pass (S3-BE-11).
+
+        The per-project method is this one with a single id. Same clauses per row, each
+        project with its own company's payment methods, each bucket floored at 0 per project.
+        """
+        zero = Decimal("0")
+        if not project_ids:
+            return {}
+        company_by_project = _company_by_project(self._session, project_ids)
+        company_ids = {cid for cid in company_by_project.values() if cid is not None}
+        company_paid_by_company = load_company_paid_method_ids(self._session, company_ids)
+        personal_by_company = load_personal_method_ids(self._session, company_ids)
+
+        sums = {pid: [zero, zero] for pid in project_ids}
         rows = (
             self._session.query(InvoiceModel)
             .filter(
-                InvoiceModel.project_id == project_id,
+                InvoiceModel.project_id.in_(project_ids),
                 InvoiceModel.type != InvoiceType.RELEASED_FUNDS.value,
             )
             .all()
         )
-        company_total = Decimal("0")
-        personal_total = Decimal("0")
         for m in rows:
+            company_id = company_by_project.get(m.project_id)
+            company_paid_ids = company_paid_by_company.get(company_id, set()) if company_id is not None else set()
+            personal_paid_ids = personal_by_company.get(company_id, set()) if company_id is not None else set()
+            bucket = sums.setdefault(m.project_id, [zero, zero])
             # Company bucket: same predicate as sum_company_spent's is_company_paid gate.
             if is_company_paid(
                 payment_method_id=m.payment_method_id,
@@ -557,16 +594,16 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
                 refunded_by=m.refunded_by,
                 company_paid_ids=company_paid_ids,
             ):
-                company_total += _items_total(m.items)
+                bucket[0] += _items_total(m.items)
 
             # Personal bucket: same predicate as sum_personal_spent (personal-flagged
             # method, excluding company-reimbursed rows; bank-only refunds still count).
             if m.payment_method_id is not None and m.payment_method_id in personal_paid_ids:
                 if not is_company_reimbursed(refundable_status=m.refundable_status, refunded_by=m.refunded_by):
-                    personal_total += _items_total(m.items)
+                    bucket[1] += _items_total(m.items)
 
         # Never report a negative spent total; refunds can exceed spend per bucket.
-        return max(company_total, Decimal("0")), max(personal_total, Decimal("0"))
+        return {pid: (max(b[0], zero), max(b[1], zero)) for pid, b in sums.items()}
 
     def sum_company_spent(self, project_id: UUID) -> Decimal:
         """Sum amounts the company spent (net) directly on a project.
@@ -966,16 +1003,16 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
 
         for status, refunded_by, items in query.all():
             row_total = _items_total(items)
-            if refunded_by not in ("bank", "both"):
+            # The two lanes: one shared rule (app.domain.invoice.refund_channels), also read
+            # by the company overview. A bank-only refund repays the payer; the company
+            # still owes it.
+            if bank_still_owes(status, refunded_by):
                 bank_outstanding += row_total
-
-            if status in (RefundableStatus.REFUNDABLE.value, RefundableStatus.REFUND_PENDING.value):
+            if company_still_owes(status, refunded_by):
                 refundable_amount += row_total
-            elif status == RefundableStatus.REFUNDED.value:
+
+            if status == RefundableStatus.REFUNDED.value:
                 refunded_total += row_total
-                if refunded_by == "bank":
-                    # Bank-only refund: the payer is repaid, the company still owes it.
-                    refundable_amount += row_total
                 # Involvement buckets: 'both' rows land in company AND bank
                 # (per-source amounts are not tracked), plus the overlap bucket.
                 if refunded_by in ("bank", "both"):
@@ -993,6 +1030,44 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
             "refunded_by_both": money(refunded_by_both),
             "bank_outstanding": money(bank_outstanding),
         }
+
+    def materials_services_refund_by_projects(self, project_ids: List[UUID]) -> dict[UUID, RefundLanes]:
+        """The two refund lanes per project, amounts and counts (S3-BE-11).
+
+        Same rows as ``materials_services_refund_summary`` (tracked materials and services
+        expenses of projects that have a company), grouped by project. Each row is put in a
+        lane by the SQL clause of the list filter ``channel=company|bank``
+        (``_refund_channel_clause``), so a tile's count is the ``total`` of the list it opens;
+        ``app.domain.invoice.refund_channels`` states the same rule in Python for the summary.
+        Every id maps to its ``RefundLanes``, zeros when nothing waits. The two lanes are
+        never added.
+        """
+        from app.infrastructure.database.models.project import ProjectModel
+
+        out: dict[UUID, RefundLanes] = {pid: RefundLanes() for pid in project_ids}
+        if not project_ids:
+            return out
+        rows = (
+            self._session.query(
+                InvoiceModel.project_id,
+                case((_refund_channel_clause("company"), True), else_=False),
+                case((_refund_channel_clause("bank"), True), else_=False),
+                InvoiceModel.items,
+            )
+            .join(ProjectModel, InvoiceModel.project_id == ProjectModel.id)
+            .filter(
+                InvoiceModel.project_id.in_(project_ids),
+                InvoiceModel.type == InvoiceType.MATERIALS_SERVICES.value,
+                ProjectModel.company_id.isnot(None),
+                InvoiceModel.refundable_status.isnot(None),
+            )
+            .all()
+        )
+        for project_id, owes_company, owes_bank, items in rows:
+            out.setdefault(project_id, RefundLanes()).add_to_lanes(
+                bool(owes_company), bool(owes_bank), _items_total(items)
+            )
+        return out
 
     def next_invoice_number(self, project_id: UUID) -> str:
         """Generate next sequential invoice number: PREFIX-YYYY-NNNN.

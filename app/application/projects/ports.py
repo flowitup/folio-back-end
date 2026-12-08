@@ -52,6 +52,10 @@ class ProjectSpent:
     personal_by_type: dict[str, Decimal]
     unassigned: Decimal = Decimal("0")
     unassigned_by_type: dict[str, Decimal] = field(default_factory=dict)
+    # ``labor_unpaid`` by service month ("YYYY-MM"), only the months still owed: the same
+    # (worker, month) shortfalls, summed per month instead of over all months, so the
+    # values add up to ``labor_unpaid`` exactly (S3-BE-11, the company overview).
+    labor_unpaid_by_month: dict[str, Decimal] = field(default_factory=dict)
 
 
 class ProjectSpentReaderPort(ABC):

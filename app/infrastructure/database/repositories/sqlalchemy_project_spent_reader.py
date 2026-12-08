@@ -285,10 +285,13 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
             # Per worker and per month, and only then summed: overpaying one worker must not
             # cancel what another is still owed, a month paid too much must not cancel another
             # month of the same worker, and no shortfall may go negative.
-            unpaid = sum(
-                (max(cost - paid_m.get(key, zero), zero) for key, cost in accrued_m.items()),
-                zero,
-            )
+            unpaid_by_month: dict[str, Decimal] = {}
+            for (worker_id, (year, month)), cost in accrued_m.items():
+                shortfall = max(cost - paid_m.get((worker_id, (year, month)), zero), zero)
+                if shortfall > 0:
+                    key_month = f"{year:04d}-{month:02d}"
+                    unpaid_by_month[key_month] = unpaid_by_month.get(key_month, zero) + shortfall
+            unpaid = sum(unpaid_by_month.values(), zero)
             # Labor costs what was paid out plus what is still owed. Where a worker was
             # paid more than they logged in a month — wages paid without the attendance
             # recorded, or a payment tagged to no worker or no month — the extra really did
@@ -308,5 +311,6 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
                 personal_by_type={k: v for k, v in personal_by_type[pid].items()},
                 unassigned=max(unassigned.get(pid, zero), zero),
                 unassigned_by_type={k: v for k, v in unassigned_by_type[pid].items()},
+                labor_unpaid_by_month=dict(sorted(unpaid_by_month.items())),
             )
         return result
