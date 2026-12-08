@@ -88,7 +88,10 @@ _BY_KEY: dict[str, LegalMention] = {m.key: m for m in LEGAL_MENTIONS}
 # The company's own late-payment lines (po.md §3.2 rows 9 and 10). On a NEW facture where
 # either is filled, it replaces the built-in note (LATE_PAYMENT_NOTE), which never prints
 # twice; old factures keep the built-in note (po.md §12, plan §4.3 ruling 2).
-LATE_PAYMENT_KEYS: frozenset[str] = frozenset({"penalites_retard", "indemnite_recouvrement"})
+# The built-in note of a facture is the fixed 40 € recovery indemnity. Only the company's own line for
+# that same mention (row 10) replaces it; row 9 is the late-payment rate, another mention (PO ruling Q6,
+# 15:34Z, po-check-wave5.md: "only row 10 replaces the built-in note").
+BUILT_IN_NOTE_KEY = "indemnite_recouvrement"
 
 
 class InvalidLegalMentionsError(ValueError):
@@ -183,11 +186,12 @@ def printed_lines(mentions: Optional[Mapping[str, Any]], kind: BillingDocumentKi
 
 
 def replaces_late_payment_note(mentions: Optional[Mapping[str, Any]], kind: BillingDocumentKind) -> bool:
-    """True when a facture carries the company's own late-payment line, which then replaces the
-    built-in note."""
+    """True when a facture carries the company's own line for the 40 € recovery indemnity (row 10),
+    which then replaces the built-in note. Row 9 (the rate) alone does not: the note stays."""
     if kind != BillingDocumentKind.FACTURE or not mentions:
         return False
-    return any(isinstance(mentions.get(k), str) and mentions[k].strip() for k in LATE_PAYMENT_KEYS)
+    value = mentions.get(BUILT_IN_NOTE_KEY)
+    return isinstance(value, str) and bool(value.strip())
 
 
 def legal_mentions_schema() -> dict[str, Any]:

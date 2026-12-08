@@ -26,7 +26,6 @@ from app.application.billing._helpers import (
     _effective_prefix_from_company,
     _items_from_inputs,
     _snapshot_issuer_from_company,
-    _stamp_new_document,
 )
 from app.application.billing.dtos import BillingDocumentResponse, ImportBillingDocumentInput
 from app.application.billing.ports import (
@@ -221,7 +220,9 @@ class ImportBillingDocumentUseCase:
             **issuer_snapshot,
         )
 
-        doc = _stamp_new_document(doc, company, self._project_repo)
+        # No legal-lines copy and no "Objet" copy: an imported document was issued before Folio, so
+        # it is an old document for card C3 and prints as before (PO ruling Q7, 15:34Z). A clone of it,
+        # or a facture converted from it, is new and takes the copy on its own creation path.
 
         # 8. Persist — wrap IntegrityError on unique-constraint violation
         try:

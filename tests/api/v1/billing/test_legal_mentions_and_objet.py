@@ -239,7 +239,7 @@ def test_site_without_address_gives_its_name_and_no_site_no_objet(inv_client, ad
     assert "Veuillez trouver ci-après notre devis." in lines
 
 
-def test_clone_template_import_and_convert_copy_too(inv_client, admin_token, invitation_app, sites):
+def test_clone_template_and_convert_copy_too(inv_client, admin_token, invitation_app, sites):
     _set_mentions(inv_client, admin_token, invitation_app, {"escompte": "néant"})
     devis = _create(inv_client, admin_token, invitation_app, project_id=sites["address"])
 
@@ -272,7 +272,20 @@ def test_clone_template_import_and_convert_copy_too(inv_client, admin_token, inv
     assert from_template.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
     assert from_template.get_json()["objet_text"] == "3 quai Marcel Boyer, 94200 Ivry-sur-Seine"
 
-    imported = inv_client.post(
+    _accept(inv_client, admin_token, devis["id"])
+    facture = inv_client.post(
+        f"/api/v1/billing-documents/{devis['id']}/convert-to-facture", json={}, headers=_auth(admin_token)
+    )
+    assert facture.status_code == 201, facture.get_data(as_text=True)
+    assert facture.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
+    assert facture.get_json()["objet_text"] == ADDRESS_ONE_LINE
+
+
+def test_an_imported_document_is_old_and_its_clone_is_new(inv_client, admin_token, invitation_app, sites):
+    """PO ruling Q7 (15:34Z): an imported document was issued before Folio; it takes no copy and prints as
+    before, profile filled or not. A clone of it is a new document and takes today's lines."""
+    _set_mentions(inv_client, admin_token, invitation_app, {})
+    resp = inv_client.post(
         "/api/v1/billing-documents/import",
         json={
             "kind": "facture",
@@ -285,18 +298,83 @@ def test_clone_template_import_and_convert_copy_too(inv_client, admin_token, inv
         },
         headers=_auth(admin_token),
     )
-    assert imported.status_code == 201, imported.get_data(as_text=True)
-    assert imported.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
-    assert imported.get_json()["objet_text"] == ADDRESS_ONE_LINE
-    assert imported.get_json()["document_number"] == "IMP-S3BE3-001"
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    imported = resp.get_json()
+    assert imported["document_number"] == "IMP-S3BE3-001"
+    assert imported["issuer_legal_mentions"] is None and imported["objet_text"] is None
 
-    _accept(inv_client, admin_token, devis["id"])
-    facture = inv_client.post(
-        f"/api/v1/billing-documents/{devis['id']}/convert-to-facture", json={}, headers=_auth(admin_token)
+    pdf_before = _pdf_lines(inv_client, admin_token, imported["id"])
+    xlsx_before = _xlsx_values(inv_client, admin_token, imported["id"])
+    assert any(line.startswith("Objet : Chantier Vitry") for line in pdf_before)  # the old Objet, read live
+    assert f"Objet : {ADDRESS_ONE_LINE}" not in pdf_before
+    assert sum(line.startswith(BUILT_IN_NOTE_START) for line in pdf_before) == 1
+
+    _set_mentions(inv_client, admin_token, invitation_app, FILLED)
+    assert _pdf_lines(inv_client, admin_token, imported["id"]) == pdf_before
+    assert _xlsx_values(inv_client, admin_token, imported["id"]) == xlsx_before
+
+    clone = inv_client.post(f"/api/v1/billing-documents/{imported['id']}/clone", json={}, headers=_auth(admin_token))
+    assert clone.status_code == 201, clone.get_data(as_text=True)
+    assert clone.get_json()["issuer_legal_mentions"] == FILLED
+    assert clone.get_json()["objet_text"] == ADDRESS_ONE_LINE
+
+
+ROW_9 = "Pénalités de retard : trois fois le taux d'intérêt légal"
+ROW_10 = "Indemnité forfaitaire pour frais de recouvrement : 40 € (art. L441-10 du Code de commerce)"
+
+
+def _plain(value: str) -> str:
+    return value.replace("\u00a0", " ").replace("\u202f", " ")
+
+
+@pytest.mark.parametrize(
+    ("mentions", "own_lines", "built_in_note"),
+    [
+        ({}, [], 1),
+        ({"penalites_retard": FILLED["penalites_retard"]}, [ROW_9], 1),
+        ({"indemnite_recouvrement": FILLED["indemnite_recouvrement"]}, [ROW_10], 0),
+        (
+            {
+                "penalites_retard": FILLED["penalites_retard"],
+                "indemnite_recouvrement": FILLED["indemnite_recouvrement"],
+            },
+            [ROW_9, ROW_10],
+            0,
+        ),
+    ],
+    ids=["rows-9-and-10-empty", "row-9-only", "row-10-only", "both"],
+)
+def test_only_row_10_replaces_the_built_in_note_on_a_new_facture(
+    inv_client, admin_token, invitation_app, sites, mentions, own_lines, built_in_note
+):
+    """PO ruling Q6 (15:34Z), PDF text and XLSX cells: the built-in 40 € sentence prints at most once."""
+    _set_mentions(inv_client, admin_token, invitation_app, mentions)
+    facture = _create(inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"])
+    pdf = _pdf_lines(inv_client, admin_token, facture["id"])
+    cells = [_plain(v) for v in _xlsx_values(inv_client, admin_token, facture["id"])]
+    for values in (pdf, cells):
+        for line in own_lines:
+            assert line in values
+        assert sum(v.startswith(BUILT_IN_NOTE_START) for v in values) == built_in_note
+
+
+def test_moving_a_new_document_to_another_site_keeps_its_legal_lines(inv_client, admin_token, invitation_app, sites):
+    """PO ruling Q9 (15:34Z): the Objet is taken again from the new site; the legal lines stay those of the
+    creation day."""
+    _set_mentions(inv_client, admin_token, invitation_app, {"escompte": "néant"})
+    facture = _create(inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"])
+    _set_mentions(inv_client, admin_token, invitation_app, {"escompte": "2 % à 8 jours"})
+    resp = inv_client.put(
+        f"/api/v1/billing-documents/{facture['id']}", json={"project_id": sites["other"]}, headers=_auth(admin_token)
     )
-    assert facture.status_code == 201, facture.get_data(as_text=True)
-    assert facture.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
-    assert facture.get_json()["objet_text"] == ADDRESS_ONE_LINE
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    moved = resp.get_json()
+    assert moved["objet_text"] == "3 quai Marcel Boyer, 94200 Ivry-sur-Seine"
+    assert moved["issuer_legal_mentions"] == {"escompte": "néant"}
+    lines = _pdf_lines(inv_client, admin_token, facture["id"])
+    assert "Objet : 3 quai Marcel Boyer, 94200 Ivry-sur-Seine" in lines
+    assert "Escompte pour paiement anticipé : néant" in lines
+    assert not any("2 % à 8 jours" in line for line in lines)
 
 
 def test_converting_an_old_devis_gives_a_new_facture_and_leaves_the_devis_as_it_was(
@@ -439,7 +517,7 @@ def test_filled_fields_print_on_the_new_devis_and_facture_without_empty_labels(
         assert line in devis and line in facture
     for line in FACTURE_ONLY_LINES:
         assert line in facture and line not in devis
-    # The company's own late-payment line replaces the built-in note: never twice.
+    # Row 10 is filled, so it replaces the built-in note: never twice (PO ruling Q6).
     assert not any(line.startswith(BUILT_IN_NOTE_START) for line in facture)
     # No label of an empty field (RC pro, médiateur, déchets, ...).
     joined = "\n".join(devis + facture)

@@ -73,15 +73,17 @@ def test_filled_lines_print_on_the_facture_and_replace_the_built_in_note():
     mentions = {
         "forme_juridique_capital": "SARL au capital de 10 000 €",
         "penalites_retard": "trois fois le taux d'intérêt légal",
+        "indemnite_recouvrement": "40 € (art. L441-10 du Code de commerce)",
         "gestion_dechets": "Évacuation en déchetterie agréée",
         "extra_lines": [{"text": "Membre d'une association agréée", "prints_on": "both"}],
     }
     facture = _as_new(cases()["facture_on_site"], mentions)
     lines = pdf_lines(facture)
     tail = lines[lines.index("SARL au capital de 10 000 €") :]
-    assert tail[:3] == [
+    assert tail[:4] == [
         "SARL au capital de 10 000 €",
         "Pénalités de retard : trois fois le taux d'intérêt légal",
+        "Indemnité forfaitaire pour frais de recouvrement : 40 € (art. L441-10 du Code de commerce)",
         "Membre d'une association agréée",
     ]
     assert not any(line.startswith("Indemnité forfaitaire de retard de paiement") for line in lines)
@@ -98,6 +100,15 @@ def test_filled_lines_print_on_the_devis_without_the_facture_ones():
     assert "Gestion des déchets : Évacuation en déchetterie" in lines
     assert not any("Pénalités" in line for line in lines)
     assert "Gestion des déchets : Évacuation en déchetterie" in set(xlsx_cells(devis).values())
+
+
+def test_a_facture_with_the_rate_only_prints_it_and_keeps_the_built_in_note_once():
+    """PO ruling Q6 (15:34Z): row 9 (the rate) does not replace the 40 € note; never twice."""
+    facture = _as_new(cases()["facture_on_site"], {"penalites_retard": "trois fois le taux légal"})
+    lines = pdf_lines(facture)
+    assert "Pénalités de retard : trois fois le taux légal" in lines
+    assert sum(line.startswith("Indemnité forfaitaire de retard de paiement : 40 €") for line in lines) == 1
+    assert list(xlsx_cells(facture).values()).count(BUILT_IN_NOTE) == 1
 
 
 def test_a_facture_without_its_own_late_payment_line_keeps_the_built_in_note():

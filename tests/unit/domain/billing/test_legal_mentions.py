@@ -94,10 +94,13 @@ def test_printed_lines_per_kind_with_labels_and_free_lines():
     assert printed_lines(None, FACTURE) == [] == printed_lines({}, DEVIS)
 
 
-def test_the_company_late_payment_line_replaces_the_built_in_note_on_factures_only():
-    assert replaces_late_payment_note({"penalites_retard": "x"}, FACTURE)
+def test_only_the_row_10_line_replaces_the_built_in_note_on_factures_only():
+    """PO ruling Q6 (15:34Z): the built-in note is the 40 € indemnity, row 10's subject; row 9 is the rate."""
+    assert not replaces_late_payment_note({"penalites_retard": "x"}, FACTURE)
     assert replaces_late_payment_note({"indemnite_recouvrement": "40 €"}, FACTURE)
-    assert not replaces_late_payment_note({"penalites_retard": "x"}, DEVIS)
+    assert replaces_late_payment_note({"penalites_retard": "x", "indemnite_recouvrement": "40 €"}, FACTURE)
+    assert not replaces_late_payment_note({"indemnite_recouvrement": "   "}, FACTURE)
+    assert not replaces_late_payment_note({"indemnite_recouvrement": "40 €"}, DEVIS)
     assert not replaces_late_payment_note({"escompte": "néant"}, FACTURE)
     assert not replaces_late_payment_note({}, FACTURE) and not replaces_late_payment_note(None, FACTURE)
 
