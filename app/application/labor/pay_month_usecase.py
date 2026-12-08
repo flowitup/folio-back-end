@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Callable, Dict, List, Optional, Protocol, Sequence
@@ -34,7 +34,7 @@ from app.application.invoice.create_invoice import CreateInvoiceRequest, CreateI
 from app.application.invoice.dtos import InvoiceResponse
 from app.application.invoice.ports import IInvoiceRepository
 from app.application.labor.owed_workers_usecase import GetOwedWorkersRequest, GetOwedWorkersUseCase, OwedWorker
-from app.domain.entities.invoice import InvoiceType
+from app.domain.entities.invoice import Invoice, InvoiceType
 from app.domain.labor.month_payment import CENT, ExpectedPayment, MonthPreviewVerdict, check_month_preview
 
 logger = logging.getLogger(__name__)
@@ -198,27 +198,7 @@ class PayMonthUseCase:
             # e. One prepared labor invoice per kept worker, at the fresh balance.
             names = {w.worker_id: w.name for w in fresh}
             prepared = [
-                self._create.prepare(
-                    CreateInvoiceRequest(
-                        project_id=request.project_id,
-                        created_by=request.created_by,
-                        type=InvoiceType.LABOR,
-                        issue_date=request.issue_date,
-                        recipient_name=names[line.worker_id],
-                        items=[
-                            {
-                                "description": (line.description or "").strip() or names[line.worker_id],
-                                "quantity": 1,
-                                "unit_price": str(balances[line.worker_id].quantize(CENT)),
-                                "vat_rate": 0,
-                            }
-                        ],
-                        payment_method_id=request.payment_method_id,
-                        company_id=request.company_id,
-                        service_month=month,
-                        worker_id=line.worker_id,
-                    )
-                )
+                self._prepare_line(request, line, month, balances[line.worker_id], names[line.worker_id])
                 for line in request.expected
             ]
 
@@ -230,6 +210,8 @@ class PayMonthUseCase:
             # leaves the month overpaid, and that must refuse the batch too.
             after = self._month_balances(request.project_id, month)
             if any(after.get(line.worker_id) != ZERO for line in request.expected):
+                # Roll back first: the fresh list sent back must not count this batch's rows.
+                self._db.rollback()
                 raise StalePreviewError(self._fresh(request.project_id, month))
 
             # h. The idempotency record, in the same transaction.
@@ -273,6 +255,40 @@ class PayMonthUseCase:
             request.created_by,
         )
         return result
+
+    def _prepare_line(
+        self, request: PayMonthRequest, line: PayMonthLine, month: date, balance: Decimal, name: str
+    ) -> Invoice:
+        """The labor invoice of one worker, checked and numbered by CreateInvoiceUseCase.prepare().
+
+        Without a line text from the client, the line says the payee's name as prepare() resolved
+        it from the worker row, so the line and the payee can never differ.
+        """
+        text = (line.description or "").strip()
+        invoice = self._create.prepare(
+            CreateInvoiceRequest(
+                project_id=request.project_id,
+                created_by=request.created_by,
+                type=InvoiceType.LABOR,
+                issue_date=request.issue_date,
+                recipient_name=name,
+                items=[
+                    {
+                        "description": text or name,
+                        "quantity": 1,
+                        "unit_price": str(balance.quantize(CENT)),
+                        "vat_rate": 0,
+                    }
+                ],
+                payment_method_id=request.payment_method_id,
+                company_id=request.company_id,
+                service_month=month,
+                worker_id=line.worker_id,
+            )
+        )
+        if not text and invoice.recipient_name and invoice.items[0].description != invoice.recipient_name:
+            invoice.items = [replace(invoice.items[0], description=invoice.recipient_name)]
+        return invoice
 
     def _fresh(self, project_id: UUID, month: date) -> List[OwedWorker]:
         return self._owed.execute(GetOwedWorkersRequest(project_id=project_id, month=month)).workers

@@ -426,6 +426,62 @@ def test_after_a_bulk_every_paid_month_balances_exactly(pm_app, client, admin_h)
     }
 
 
+def test_a_real_second_payment_flushed_with_the_batch_refuses_it_and_leaves_nothing(pm_app, client, admin_h):
+    """TL MUST-FIX 3 (13:46Z), on real rows: the batch's own flush carries one more labor
+    payment for a kept worker, so that month is overpaid after the write. ``owed`` would say
+    0 for it; the post-check must read the month's balance (now negative) and refuse."""
+    from dataclasses import replace
+
+    from app.infrastructure.adapters.sqlalchemy_invoice import SQLAlchemyInvoiceRepository
+
+    ids = _site(pm_app, client, admin_h, prefix="RX")
+    preview = _preview(client, admin_h, ids)
+    counts = _counts(pm_app, ids)
+    real = SQLAlchemyInvoiceRepository.add_all
+
+    def with_a_second_payment(self, invoices):
+        saved = real(self, invoices)
+        twin = replace(invoices[0], id=uuid4(), invoice_number=invoices[0].invoice_number + "-X")
+        real(self, [twin])
+        return saved
+
+    with mock.patch.object(SQLAlchemyInvoiceRepository, "add_all", with_a_second_payment):
+        resp = _pay(client, admin_h, ids, _expected(preview))
+    assert resp.status_code == 409, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert body["error"] == "stale_preview"
+    assert _counts(pm_app, ids) == counts
+    # The fresh list of the answer is read after the roll-back: it is today's preview,
+    # not one that counts the refused batch's own rows.
+    assert body["total_owed"] == preview["total_owed"] == "1980.00"
+    assert {w["worker_id"]: w["owed"] for w in body["workers"]} == {
+        w["worker_id"]: w["owed"] for w in preview["workers"]
+    }
+
+
+def test_the_month_balance_of_an_overpaid_worker_is_negative(pm_app, client, admin_h):
+    """TL MUST-FIX 3 (13:46Z): the reader of the post-check keeps overpaid months (Sơn's
+    October: 22 x 120 = 2 640 earned, 3 140 paid). ``owed`` would give 0 here."""
+    from uuid import UUID
+
+    from wiring import get_container
+
+    ids = _site(pm_app, client, admin_h, prefix="OV")
+    with pm_app.app_context():
+        balances = get_container().pay_month_usecase._month_balances(UUID(ids["project"]), date(2026, 10, 1))
+    assert balances[UUID(ids["son"])] == Decimal("-500.00")
+
+
+def test_without_a_line_text_the_line_says_the_payee_of_the_row(pm_app, client, admin_h):
+    ids = _site(pm_app, client, admin_h, prefix="NM")
+    preview = _preview(client, admin_h, ids)
+    expected = [line | {"description": "   "} for line in _expected(preview)]
+    resp = _pay(client, admin_h, ids, expected)
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    for row in resp.get_json()["invoices"]:
+        assert row["items"][0]["description"] == row["recipient_name"]
+
+
 # --- A9: rights and the payment method -------------------------------------------------
 
 

@@ -14,6 +14,7 @@ import calendar
 import os
 import threading
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from unittest import mock
 from uuid import UUID, uuid4
 
@@ -25,6 +26,9 @@ pytestmark = pytest.mark.requires_postgres
 _DB_URL = os.getenv("TEST_DATABASE_URL", "")
 if "postgresql" not in _DB_URL:
     pytest.skip("Postgres-only: row locks are no-ops on SQLite", allow_module_level=True)
+if not _DB_URL.rsplit("/", 1)[-1].split("?", 1)[0].endswith("_test"):
+    # The module drops and rebuilds the public schema: never on a database that is not a scratch one.
+    pytest.skip("drops the public schema: only on a database whose name ends in _test", allow_module_level=True)
 
 NOV = "2026-11"
 
@@ -269,6 +273,15 @@ def test_b3_a_single_payment_committed_between_check_and_write_makes_the_bulk_st
     assert out["bulk"].get_json()["error"] == "stale_preview"
     assert len(_invoices(pg_app, ids)) == 1  # the single payment only
     assert _batches(pg_app, ids) == 0
+    # The fresh list of the 409 is the committed state (read after the roll-back): the
+    # first worker owes 50.00 less, the others are unchanged; never the batch's own rows.
+    fresh = {w["worker_id"]: w["amount"] for w in _expected(pg_app, headers, ids)}
+    sent = {w["worker_id"]: w["owed"] for w in out["bulk"].get_json()["workers"]}
+    assert sent == fresh
+    before = {w["worker_id"]: w["amount"] for w in expected}
+    first = str(ids["workers"][0])
+    assert Decimal(fresh[first]) == Decimal(before[first]) - Decimal("50.00")
+    assert all(fresh[w] == before[w] for w in before if w != first)
 
 
 def test_b4_no_deadlock_between_a_bulk_and_a_single_payment_with_the_same_method(pg_app, headers):

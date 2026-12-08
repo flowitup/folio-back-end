@@ -39,7 +39,7 @@ class SQLAlchemyLaborBulkPaymentBatchRepository:
         self._session = session
 
     def lock_project(self, project_id: UUID) -> bool:
-        """Lock the project row until the transaction ends (FOR UPDATE; ignored by SQLite).
+        """Lock the project row until the transaction ends (FOR NO KEY UPDATE; ignored by SQLite).
 
         Two "Trả cả tháng" on the same site queue here: the second recomputes the balances
         after the first committed, so it finds its key (replay) or nobody owed.
