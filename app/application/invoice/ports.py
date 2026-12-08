@@ -403,6 +403,9 @@ class IInvoiceRepository(ABC):
           refunded_total       — sum of totals where status == 'refunded'
           refunded_by_company  — refunded_total subset where refunded_by is NULL or 'company'
           refunded_by_bank     — refunded_total subset where refunded_by == 'bank'
+          flagged_total        — every tracked expense once (gate C7)
+        and ints refundable_count, bank_outstanding_count, refunded_by_company_count,
+        refunded_by_bank_count, flagged_count: the rows behind those figures (gate C7).
         """
         ...
 

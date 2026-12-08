@@ -1085,7 +1085,13 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
                                  refunded_by is neither 'bank' nor 'both' (the
                                  dashboard's "remboursable · banque"). Overlaps
                                  refundable_amount; never add the two.
-        ``project_id`` narrows every figure to one project.
+          flagged_total        — every tracked expense once (refunded ones included): the base
+                                 box "{n} khoản cần hoàn" of the refunds diagram (gate C7). Per
+                                 lane, waiting + done = flagged: refundable_amount +
+                                 refunded_by_company, bank_outstanding + refunded_by_bank.
+        and the counts (ints) of the rows behind five of them (gate C7): refundable_count,
+        bank_outstanding_count, refunded_by_company_count, refunded_by_bank_count,
+        flagged_count. ``project_id`` narrows every figure to one project.
         """
         from app.infrastructure.database.models.project import ProjectModel
 
@@ -1113,16 +1119,23 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
         refunded_by_company = Decimal("0")
         refunded_by_bank = Decimal("0")
         refunded_by_both = Decimal("0")
+        flagged_total = Decimal("0")
+        # Gate C7: how many rows make each figure the diagram prints.
+        counts = {"refundable": 0, "bank_outstanding": 0, "refunded_by_company": 0, "refunded_by_bank": 0}
 
-        for status, refunded_by, items in query.all():
+        rows = query.all()
+        for status, refunded_by, items in rows:
             row_total = _items_total(items)
+            flagged_total += row_total
             # The two lanes: one shared rule (app.domain.invoice.refund_channels), also read
             # by the company overview. A bank-only refund repays the payer; the company
             # still owes it.
             if bank_still_owes(status, refunded_by):
                 bank_outstanding += row_total
+                counts["bank_outstanding"] += 1
             if company_still_owes(status, refunded_by):
                 refundable_amount += row_total
+                counts["refundable"] += 1
 
             if status == RefundableStatus.REFUNDED.value:
                 refunded_total += row_total
@@ -1130,8 +1143,10 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
                 # (per-source amounts are not tracked), plus the overlap bucket.
                 if refunded_by in ("bank", "both"):
                     refunded_by_bank += row_total
+                    counts["refunded_by_bank"] += 1
                 if refunded_by in (None, "company", "both"):
                     refunded_by_company += row_total
+                    counts["refunded_by_company"] += 1
                 if refunded_by == "both":
                     refunded_by_both += row_total
 
@@ -1142,6 +1157,12 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
             "refunded_by_bank": money(refunded_by_bank),
             "refunded_by_both": money(refunded_by_both),
             "bank_outstanding": money(bank_outstanding),
+            "refundable_count": counts["refundable"],
+            "bank_outstanding_count": counts["bank_outstanding"],
+            "refunded_by_company_count": counts["refunded_by_company"],
+            "refunded_by_bank_count": counts["refunded_by_bank"],
+            "flagged_total": money(flagged_total),
+            "flagged_count": len(rows),
         }
 
     def materials_services_refund_by_projects(self, project_ids: List[UUID]) -> dict[UUID, RefundLanes]:

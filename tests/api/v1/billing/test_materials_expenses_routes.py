@@ -1138,6 +1138,21 @@ class TestHasBankRefundFlag:
 # ---------------------------------------------------------------------------
 
 
+def _assert_lanes_add_up(summary):
+    """Gate C7: per lane, waiting + done = flagged, in amounts and in counts."""
+    flagged = (summary["flagged_total"], summary["flagged_count"])
+    company = (
+        summary["refundable_amount"] + summary["refunded_by_company"],
+        summary["refundable_count"] + summary["refunded_by_company_count"],
+    )
+    bank = (
+        summary["bank_outstanding"] + summary["refunded_by_bank"],
+        summary["bank_outstanding_count"] + summary["refunded_by_bank_count"],
+    )
+    assert company[0] == pytest.approx(flagged[0]) and company[1] == flagged[1]
+    assert bank[0] == pytest.approx(flagged[0]) and bank[1] == flagged[1]
+
+
 class TestRefundSummary:
     """Summary is aggregated over the FULL filter set (company scope), not the page.
 
@@ -1213,6 +1228,50 @@ class TestRefundSummary:
         assert summary["refunded_total"] == pytest.approx(275.0)
         assert summary["refunded_by_company"] == pytest.approx(200.0)
         assert summary["refunded_by_bank"] == pytest.approx(75.0)
+        # Gate C7: the rows behind the four lane figures, and every tracked expense once.
+        assert summary["refundable_count"] == 3
+        assert summary["bank_outstanding"] == pytest.approx(350.0)
+        assert summary["bank_outstanding_count"] == 3
+        assert summary["refunded_by_company_count"] == 1
+        assert summary["refunded_by_bank_count"] == 1
+        assert summary["flagged_total"] == pytest.approx(425.0)
+        assert summary["flagged_count"] == 4
+        _assert_lanes_add_up(summary)
+
+    def test_summary_counts_a_both_refund_once_per_lane(self, mat_client, admin_tok, mat_exp_app):
+        """A row refunded by both is done in each lane, and one flagged expense (gate C7)."""
+        with mat_exp_app.app_context():
+            company, project = self._make_summary_company_and_project(mat_exp_app)
+            _make_invoice(
+                project.id,
+                mat_exp_app._admin_user_id,
+                refundable_status="refunded",
+                refunded_by="both",
+                quantity=1,
+                unit_price=30,
+            )
+            _make_invoice(
+                project.id,
+                mat_exp_app._admin_user_id,
+                refundable_status="refunded",
+                refunded_by="company",
+                quantity=2,
+                unit_price=10.5,
+            )
+            company_id = str(company.id)
+
+        resp = mat_client.get(
+            f"/api/v1/billing/materials-expenses?refundable=true&company_id={company_id}",
+            headers=_auth(admin_tok),
+        )
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        summary = resp.get_json()["summary"]
+        assert (summary["refundable_amount"], summary["refundable_count"]) == (0.0, 0)
+        assert (summary["refunded_by_company"], summary["refunded_by_company_count"]) == (51.0, 2)
+        assert (summary["bank_outstanding"], summary["bank_outstanding_count"]) == (21.0, 1)
+        assert (summary["refunded_by_bank"], summary["refunded_by_bank_count"]) == (30.0, 1)
+        assert (summary["flagged_total"], summary["flagged_count"]) == (51.0, 2)
+        _assert_lanes_add_up(summary)
 
     def test_summary_null_when_refundable_false(self, mat_client, admin_tok, mat_exp_app):
         with mat_exp_app.app_context():
@@ -1242,6 +1301,12 @@ class TestRefundSummary:
             "refunded_by_bank": 0.0,
             "refunded_by_both": 0.0,
             "bank_outstanding": 0.0,
+            "refundable_count": 0,
+            "bank_outstanding_count": 0,
+            "refunded_by_company_count": 0,
+            "refunded_by_bank_count": 0,
+            "flagged_total": 0.0,
+            "flagged_count": 0,
         }
 
 
