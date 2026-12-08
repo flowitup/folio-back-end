@@ -206,9 +206,10 @@ def test_xlsx_cash_advance_has_its_own_subtotal_and_sheet():
     assert wb.sheetnames[1:] == ["Others invoices", "Others (cash advance) invoices"]
     others_rows = list(wb["Others invoices"].iter_rows(values_only=True))
     assert "Chef" not in {c for r in others_rows for c in r}
-    assert others_rows[-1][0] == "TOTAL" and others_rows[-1][-1] == 40
+    # The Total column keeps its place (6th); the S3-BE-7 columns come after it.
+    assert others_rows[-1][0] == "TOTAL" and others_rows[-1][5] == 40
     advance_rows = list(wb["Others (cash advance) invoices"].iter_rows(values_only=True))
-    assert advance_rows[-1][0] == "TOTAL" and advance_rows[-1][-1] == 300
+    assert advance_rows[-1][0] == "TOTAL" and advance_rows[-1][5] == 300
 
 
 def test_pdf_cash_advance_subtotal_is_labelled():
@@ -252,9 +253,10 @@ def test_xlsx_expense_rows_add_up_to_their_total_and_funding_is_listed_apart():
     expenses_total = labels.index("TOTAL DES DÉPENSES")
     funding = labels.index("Financement (hors total des dépenses)")
     assert expenses_total < funding
-    assert rows[expenses_total][-1] == 746.91
+    # The Total column keeps its place (7th); the S3-BE-7 columns come after it.
+    assert rows[expenses_total][6] == 746.91
     released_total = labels.index("TOTAL FONDS DÉBLOQUÉS")
-    assert released_total > funding and rows[released_total][-1] == 42804.55
+    assert released_total > funding and rows[released_total][6] == 42804.55
 
 
 def test_xlsx_released_funds_only_export_has_no_zero_expenses_total():

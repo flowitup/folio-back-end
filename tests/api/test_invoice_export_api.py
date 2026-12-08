@@ -428,3 +428,73 @@ def test_labor_pay_is_exported_in_its_payment_month(inv_export_client, inv_expor
 
     assert "August pay" in _recipients("2025-08")
     assert "August pay" not in _recipients("2025-09")
+
+
+def test_purse_and_refund_columns_read_the_company_s_payment_methods(inv_export_client, inv_export_app, admin_token):
+    """S3-BE-7 (B9): "Quỹ" comes from the company's purse methods, as in the Chi phí list."""
+    import openpyxl
+
+    from app import db
+    from app.infrastructure.database.models.payment_method import PaymentMethodModel
+
+    with inv_export_app.app_context():
+        import uuid
+
+        project = db.session.get(ProjectModel, uuid.UUID(inv_export_app._test_project_id))
+        now = datetime.datetime(2026, 11, 1, tzinfo=datetime.timezone.utc)
+        company_pm = PaymentMethodModel(
+            id=uuid4(),
+            company_id=project.company_id,
+            label="Carte société",
+            is_company_payment=True,
+            created_at=now,
+            updated_at=now,
+        )
+        personal_pm = PaymentMethodModel(
+            id=uuid4(),
+            company_id=project.company_id,
+            label="Carte perso",
+            is_personal_payment=True,
+            created_at=now,
+            updated_at=now,
+        )
+        db.session.add_all([company_pm, personal_pm])
+        db.session.flush()
+        items = [{"description": "Achat", "quantity": 1.0, "unit_price": 50.0}]
+        db.session.add_all(
+            [
+                InvoiceModel(
+                    id=uuid4(),
+                    project_id=project.id,
+                    invoice_number="PURSE-CO",
+                    type="materials_services",
+                    issue_date=datetime.date(2026, 11, 3),
+                    recipient_name="Fournisseur société",
+                    items=items,
+                    payment_method_id=company_pm.id,
+                    refundable_status="refund_pending",
+                ),
+                InvoiceModel(
+                    id=uuid4(),
+                    project_id=project.id,
+                    invoice_number="PURSE-PE",
+                    type="materials_services",
+                    issue_date=datetime.date(2026, 11, 4),
+                    recipient_name="Fournisseur perso",
+                    items=items,
+                    payment_method_id=personal_pm.id,
+                    refundable_status="refundable",
+                ),
+            ]
+        )
+        db.session.commit()
+
+    resp = inv_export_client.get(
+        _export_url(inv_export_app._test_project_id),
+        query_string={"from": "2026-11", "to": "2026-11", "format": "xlsx", "locale": "vi"},
+        headers=_auth(admin_token),
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    rows = {r[0]: r for r in openpyxl.load_workbook(BytesIO(resp.data)).worksheets[0].iter_rows(values_only=True)}
+    assert rows["PURSE-CO"][-4:] == (None, None, "Quỹ công ty", "Chờ ngân hàng hoàn")
+    assert rows["PURSE-PE"][-4:] == (None, None, "Quỹ cá nhân", "Chờ công ty hoàn; Chờ ngân hàng hoàn")

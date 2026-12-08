@@ -53,6 +53,10 @@ class ExportInvoicesRequest:
     exclude_types: frozenset = field(default_factory=frozenset)
     # Label language of the file: "en" (default), "fr" or "vi".
     locale: str = "en"
+    # The company's payment methods of each purse, for the "Quỹ" column (S3-BE-7, B9):
+    # the ids flagged is_company_payment and is_personal_payment. Empty = no purse known.
+    company_payment_method_ids: frozenset = field(default_factory=frozenset)
+    personal_payment_method_ids: frozenset = field(default_factory=frozenset)
 
 
 @dataclass
@@ -196,6 +200,8 @@ class ExportInvoicesUseCase:
             generated_by_email=req.acting_user_email,
             type_filter=req.type_filter,
             locale=req.locale,
+            company_payment_method_ids=frozenset(req.company_payment_method_ids),
+            personal_payment_method_ids=frozenset(req.personal_payment_method_ids),
         )
 
         # 7. Dispatch to builder
