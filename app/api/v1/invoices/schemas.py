@@ -312,8 +312,9 @@ class SpendByTypeSchema(BaseModel):
 
 class PurseSpendSchema(BaseModel):
     """Spend through one purse: ``total`` floored at 0 like the purse totals of the meta;
-    ``count`` = expenses (credit notes not counted); ``credit_notes`` = the notes netted into
-    ``by_type.materials_services`` (signed total, count)."""
+    ``count`` = expenses (credit notes not counted); ``credit_notes`` = the credit notes of the
+    purse (signed total, count), each already netted into ``by_type`` under the kind of the
+    invoice it refunds or is applied to, and into ``materials_services`` when it names none."""
 
     total: float
     count: int

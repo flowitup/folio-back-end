@@ -233,3 +233,44 @@ class UpsertCompanyProfileRequest(_StrictBase):
     logo_url: Optional[HttpUrl] = None
     default_payment_terms: Optional[str] = Field(None, max_length=500)
     prefix_override: Optional[str] = Field(None, pattern=r"^[A-Z0-9]{1,8}$", max_length=8)
+
+
+# ---------------------------------------------------------------------------
+# GET /projects/<id>/billing-documents — the list answer (S3-BE-11, wave 2)
+# ---------------------------------------------------------------------------
+
+
+class ProjectBillingDocumentItemSchema(BaseModel):
+    """One document of the site list. Amounts in euros on the cent; dates ISO."""
+
+    id: str
+    kind: str
+    document_number: str
+    status: str
+    issue_date: str
+    recipient_name: str
+    total_ht: float
+    total_ttc: float
+    payment_due_date: Optional[str] = Field(
+        None, description="The facture's due date; null for a devis or without one."
+    )
+
+
+class NotYetInvoicedSchema(BaseModel):
+    """Q3 "Chưa lập hóa đơn" with the two parts of its rule line (TTC, design gate C4):
+    ``amount`` = max(``accepted_total`` − ``invoiced_total``, 0). ``accepted_total`` = the
+    accepted devis; ``invoiced_total`` = the factures not cancelled (draft, sent, overdue,
+    paid). The client prints the three and computes none."""
+
+    accepted_total: float
+    invoiced_total: float
+    amount: float
+
+
+class ProjectBillingDocumentListResponse(BaseModel):
+    """The documents of a site the caller may open. ``not_yet_invoiced`` is present only for
+    an administrator of the site's company (or platform ops), null when the site has no
+    accepted devis; absent for anyone else (no client-invoice figure)."""
+
+    billing_documents: list[ProjectBillingDocumentItemSchema]
+    not_yet_invoiced: Optional[NotYetInvoicedSchema] = None

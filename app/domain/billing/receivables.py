@@ -16,6 +16,7 @@ Two rules the company overview and the site blocks read, written once:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Iterable, Optional, Protocol
@@ -51,8 +52,25 @@ def overdue_days(kind: object, status: object, due: Optional[date], today: date)
     return days if days > 0 else None
 
 
-def not_yet_invoiced(documents: Iterable[_Document]) -> Optional[Decimal]:
-    """Q3 for one site: accepted devis − factures not cancelled, floor 0; None without an accepted devis."""
+@dataclass(frozen=True)
+class NotYetInvoiced:
+    """Q3 with the two parts of its rule line: accepted devis and factures made (both TTC)."""
+
+    accepted_quotes: Decimal
+    invoiced: Decimal
+
+    @property
+    def amount(self) -> Decimal:
+        """Accepted devis − factures made, never below 0,00."""
+        return max(self.accepted_quotes - self.invoiced, ZERO)
+
+
+def not_yet_invoiced_parts(documents: Iterable[_Document]) -> Optional[NotYetInvoiced]:
+    """Q3 for one site with its parts; None without an accepted devis.
+
+    "Hóa đơn đã lập" = the factures that are not cancelled (draft, sent, overdue, paid): the
+    same set as the block's rows "Khách đã trả", "Đã gửi, chờ trả", "Quá hạn" and "Nháp".
+    """
     accepted = ZERO
     invoiced = ZERO
     has_accepted = False
@@ -65,7 +83,13 @@ def not_yet_invoiced(documents: Iterable[_Document]) -> Optional[Decimal]:
             invoiced += doc.total_ttc
     if not has_accepted:
         return None
-    return max(accepted - invoiced, ZERO)
+    return NotYetInvoiced(accepted_quotes=accepted, invoiced=invoiced)
+
+
+def not_yet_invoiced(documents: Iterable[_Document]) -> Optional[Decimal]:
+    """Q3 for one site: accepted devis − factures not cancelled, floor 0; None without an accepted devis."""
+    parts = not_yet_invoiced_parts(documents)
+    return None if parts is None else parts.amount
 
 
 def document_step(doc: _Document, today: date) -> Optional[str]:

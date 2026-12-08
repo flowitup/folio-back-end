@@ -12,7 +12,7 @@ from typing import Optional
 from uuid import UUID
 
 from app.application.billing._helpers import _assert_billing_doc_access
-from app.application.billing.dtos import ProjectBillingDocumentSummary
+from app.application.billing.dtos import ProjectBillingDocumentList, ProjectBillingDocumentSummary
 from app.application.billing.ports import (
     BillingDocumentRepositoryPort,
     ProjectReadPort,
@@ -20,6 +20,8 @@ from app.application.billing.ports import (
     assert_project_read_access,
 )
 from app.domain.billing.exceptions import ForbiddenBillingDocumentError
+from app.domain.companies.roles import CompanyRole
+from app.domain.billing.receivables import not_yet_invoiced_parts
 
 
 class ListProjectBillingDocumentsUseCase:
@@ -46,11 +48,39 @@ class ListProjectBillingDocumentsUseCase:
         user_id: UUID,
         is_platform_ops: bool = False,
     ) -> list[ProjectBillingDocumentSummary]:
+        return self.execute_list(project_id, user_id, is_platform_ops).documents
+
+    def execute_list(
+        self,
+        project_id: UUID,
+        user_id: UUID,
+        is_platform_ops: bool = False,
+    ) -> ProjectBillingDocumentList:
+        """The list, plus Q3 ("Chưa lập hóa đơn" with its two parts) for a company admin.
+
+        Q3 is read over every document of the project, and only for an administrator of the
+        project's company or platform ops (who see every document anyway): anyone else gets
+        no client-invoice figure (po §4 "Who").
+        """
         assert_project_read_access(self._project_repo, project_id, user_id, self._access_repo)
-        docs = self._doc_repo.list_by_project(project_id)
-        if not is_platform_ops:
-            docs = [d for d in docs if self._can_open(d, user_id)]
-        return [ProjectBillingDocumentSummary.from_entity(d) for d in docs]
+        all_docs = self._doc_repo.list_by_project(project_id)
+        docs = all_docs if is_platform_ops else [d for d in all_docs if self._can_open(d, user_id)]
+        shows_receivables = is_platform_ops or self._is_company_admin(project_id, user_id)
+        return ProjectBillingDocumentList(
+            documents=[ProjectBillingDocumentSummary.from_entity(d) for d in docs],
+            shows_receivables=shows_receivables,
+            not_yet_invoiced=not_yet_invoiced_parts(all_docs) if shows_receivables else None,
+        )
+
+    def _is_company_admin(self, project_id: UUID, user_id: UUID) -> bool:
+        if self._access_repo is None or self._project_repo is None:
+            return False
+        project = self._project_repo.find_by_id(project_id)
+        company_id = getattr(project, "company_id", None) if project is not None else None
+        if company_id is None:
+            return False
+        access = self._access_repo.find(user_id, company_id)
+        return access is not None and access.role == CompanyRole.ADMIN.value
 
     def _can_open(self, doc, user_id: UUID) -> bool:
         try:

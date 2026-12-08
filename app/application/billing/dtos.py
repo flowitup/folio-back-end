@@ -17,6 +17,7 @@ from uuid import UUID
 
 from app.domain.billing.document import BillingDocument
 from app.domain.billing.enums import BillingDocumentKind, BillingDocumentStatus
+from app.domain.billing.receivables import NotYetInvoiced
 from app.domain.billing.template import BillingDocumentTemplate
 
 # ---------------------------------------------------------------------------
@@ -418,6 +419,9 @@ class ProjectBillingDocumentSummary:
     recipient_name: str
     total_ht: float
     total_ttc: float
+    # S3-BE-11 wave 2: the facture's due date (block 2 "hạn 01/01/2027"); None for a devis
+    # or a facture without one.
+    payment_due_date: Optional[date] = None
 
     @staticmethod
     def from_entity(doc: BillingDocument) -> "ProjectBillingDocumentSummary":
@@ -431,7 +435,22 @@ class ProjectBillingDocumentSummary:
             recipient_name=doc.recipient_name,
             total_ht=float(doc.total_ht),
             total_ttc=float(doc.total_ttc),
+            payment_due_date=doc.payment_due_date,
         )
+
+
+@dataclass
+class ProjectBillingDocumentList:
+    """The project billing-documents answer (S3-BE-11 wave 2).
+
+    ``shows_receivables`` is True for an administrator of the project's company (or platform
+    ops), the only callers the "Khách hàng & hóa đơn" block is for (po §4 "Who"); then
+    ``not_yet_invoiced`` is Q3 with its two parts, or None without an accepted devis.
+    """
+
+    documents: list[ProjectBillingDocumentSummary]
+    shows_receivables: bool = False
+    not_yet_invoiced: Optional[NotYetInvoiced] = None
 
 
 # ---------------------------------------------------------------------------

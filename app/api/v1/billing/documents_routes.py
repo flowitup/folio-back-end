@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 from io import BytesIO
-from typing import Tuple
+from typing import Optional, Tuple
 from urllib.parse import quote
 from uuid import UUID
 
@@ -43,6 +43,7 @@ from app.api.v1.billing.schemas import (
     ConvertRequest,
     CreateBillingDocumentRequest,
     ImportBillingDocumentRequest,
+    ProjectBillingDocumentListResponse,
     UpdateBillingDocumentRequest,
     UpdateStatusRequest,
 )
@@ -64,6 +65,7 @@ from app.application.billing import (
     MissingCompanyProfileError,
 )
 from app.application.billing.dtos import ImportBillingDocumentInput
+from app.application.invoice.dtos import money
 from app.domain.billing.exceptions import (
     BillingDocumentAlreadyExistsError,
     BillingDocumentRenderError,
@@ -791,12 +793,26 @@ def _summary_to_json(s) -> dict:
         "recipient_name": s.recipient_name,
         "total_ht": s.total_ht,
         "total_ttc": s.total_ttc,
+        "payment_due_date": s.payment_due_date.isoformat() if s.payment_due_date else None,
+    }
+
+
+def _not_yet_invoiced_to_json(parts) -> Optional[dict]:
+    """Q3 "Chưa lập hóa đơn" with the two parts of its rule line (design gate C4), TTC, on the
+    cent; None without an accepted devis. ``amount`` = max(accepted_total − invoiced_total, 0)."""
+    if parts is None:
+        return None
+    return {
+        "accepted_total": money(parts.accepted_quotes),
+        "invoiced_total": money(parts.invoiced),
+        "amount": money(parts.amount),
     }
 
 
 @billing_documents_bp.route("/projects/<project_id>/billing-documents", methods=["GET"])
 @openapi_doc(
     summary="List all billing documents linked to a project (project:read required)",
+    responses={200: ProjectBillingDocumentListResponse},
     tags=["billing"],
 )
 @jwt_required()
@@ -814,7 +830,7 @@ def list_project_billing_documents(project_id: str):
     user_id = UUID(get_jwt_identity())
 
     try:
-        summaries = get_container().list_project_billing_documents_usecase.execute(
+        result = get_container().list_project_billing_documents_usecase.execute_list(
             project_id=project_uuid,
             user_id=user_id,
             is_platform_ops=is_platform_ops(),
@@ -824,4 +840,9 @@ def list_project_billing_documents(project_id: str):
     except ValueError as exc:
         return _err("ValidationError", str(exc), 400)
 
-    return jsonify({"billing_documents": [_summary_to_json(s) for s in summaries]})
+    body: dict = {"billing_documents": [_summary_to_json(s) for s in result.documents]}
+    # Q3 for the block "Khách hàng & hóa đơn": company admins only; anyone else's answer
+    # carries no client-invoice figure, so the key is absent (po §4 "Who").
+    if result.shows_receivables:
+        body["not_yet_invoiced"] = _not_yet_invoiced_to_json(result.not_yet_invoiced)
+    return jsonify(body)
