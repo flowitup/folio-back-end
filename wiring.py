@@ -899,6 +899,20 @@ def configure_container(
             entry_repo=labor_entry_repository,
         )
 
+    # Who is still owed (C4): earned from the labor entries, paid from the labor invoices,
+    # names and is_active from the workers — the same reads as the two summary routes.
+    # Built before the labor export, which reads the same figures (S3-BE-7, B9).
+    owed_workers_usecase = None
+    if worker_repository and labor_entry_repository and invoice_repository:
+        from app.application.labor.owed_workers_usecase import GetOwedWorkersUseCase
+
+        owed_workers_usecase = GetOwedWorkersUseCase(
+            entry_repo=labor_entry_repository,
+            invoice_repo=invoice_repository,
+            worker_repo=worker_repository,
+        )
+        container.get_owed_workers_usecase = owed_workers_usecase
+
     if worker_repository and labor_entry_repository and project_repository:
         container.export_labor_usecase = ExportLaborUseCase(
             worker_repo=worker_repository,
@@ -909,6 +923,9 @@ def configure_container(
             # list_activities_usecase is wired later in app/__init__.py once
             # SQLAlchemyLaborActivityRepository is constructed (post-configure_container).
             # Default None is safe — PDF renders without activity section until re-wired.
+            # "Đã trả" / "Còn nợ" (S3-BE-7, B9): the owed list's own figures; None (no
+            # invoice repository) leaves both columns at 0.
+            owed_workers_usecase=owed_workers_usecase,
         )
 
     # Wire invoice use cases
@@ -928,20 +945,6 @@ def configure_container(
             attachment_storage,
         )
         container.get_labor_payments_summary_usecase = GetLaborPaymentsSummaryUseCase(invoice_repository)
-
-    # Who is still owed (C4): earned from the labor entries, paid from the labor invoices,
-    # names and is_active from the workers — the same reads as the two summary routes.
-    if worker_repository and labor_entry_repository and invoice_repository:
-        from app.application.labor.owed_workers_usecase import GetOwedWorkersUseCase
-
-        container.get_owed_workers_usecase = GetOwedWorkersUseCase(
-            entry_repo=labor_entry_repository,
-            invoice_repo=invoice_repository,
-            worker_repo=worker_repository,
-        )
-        # The labor export's "Đã trả" / "Còn nợ" columns (S3-BE-7, B9) read the same figures.
-        if container.export_labor_usecase is not None:
-            container.export_labor_usecase._owed_workers_usecase = container.get_owed_workers_usecase
 
     # Wire invoice export use case (requires both invoice_repository and project_repository)
     if invoice_repository and project_repository:

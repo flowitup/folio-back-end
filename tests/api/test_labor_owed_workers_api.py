@@ -344,3 +344,26 @@ def test_the_number_of_queries_does_not_grow_with_the_workers(client, owed_app, 
     small, big = count("small"), count("big")
     assert len(_get(client, owed_app, admin_h, "?include_settled=1", project="big").get_json()["workers"]) == 8
     assert big == small
+
+
+def test_wage_export_carries_these_figures_through_the_app_s_wiring(client, owed_app, admin_h):
+    """S3-BE-7 (B9): the wage export's "Đã trả" / "Còn nợ" are this use case's figures, as wired by the app.
+
+    Sơn, September to November: paid 2 520 + 3 140 + 0 = 5 660; still owed 0 + 0 + 1 200 = 1 200,
+    never 700: October's 500 overpaid is not netted against November.
+    """
+    from io import BytesIO
+
+    import openpyxl
+
+    resp = client.get(
+        f"/api/v1/projects/{owed_app._ids['project']}/labor-export",
+        query_string={"from": "2026-09", "to": "2026-11", "format": "xlsx", "locale": "vi"},
+        headers=admin_h,
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    rows = list(openpyxl.load_workbook(BytesIO(resp.data)).worksheets[0].iter_rows(values_only=True))
+    header = next(r for r in rows if r and r[0] == "Nhân công")
+    assert header[-2:] == ("Đã trả", "Còn nợ")
+    son = next(r for r in rows if r and r[0] == "Hoàng Văn Sơn")
+    assert (son[-2], son[-1]) == (5660, 1200)
