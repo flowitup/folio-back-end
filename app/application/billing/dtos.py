@@ -281,6 +281,10 @@ class BillingDocumentResponse:
     # Status of that facture: the devis stays locked (no edit, no status change)
     # until it is "cancelled". None whenever converted_to_facture_id is None.
     converted_facture_status: Optional[str] = None
+    # S3-BE-3 (read only): the legal lines and the "Objet" this document copied when it was
+    # created. Both None on a document created before S3-BE-3 (it prints as before).
+    issuer_legal_mentions: Optional[dict] = None
+    objet_text: Optional[str] = None
 
     @staticmethod
     def from_entity(
@@ -341,6 +345,8 @@ class BillingDocumentResponse:
             source_devis_id=doc.source_devis_id,
             converted_to_facture_id=converted_to_facture_id,
             converted_facture_status=converted_facture_status,
+            issuer_legal_mentions=(dict(doc.issuer_legal_mentions) if doc.issuer_legal_mentions is not None else None),
+            objet_text=doc.objet_text,
         )
 
 

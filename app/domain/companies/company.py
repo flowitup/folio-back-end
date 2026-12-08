@@ -8,9 +8,9 @@ companies at create time via an issuer snapshot (not a live FK read).
 from __future__ import annotations
 
 import dataclasses
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 
@@ -59,6 +59,10 @@ class Company:
 
     # --- sections hidden from the navigation of every member (see sections.HIDEABLE_SECTIONS) ---
     hidden_sections: tuple[str, ...] = ()
+
+    # --- legal lines printed on NEW quotes and invoices (S3-BE-3; registry and rules in
+    # app.domain.billing.legal_mentions). {} = none filled. ---
+    legal_mentions: dict[str, Any] = field(default_factory=dict)
 
     # ------------------------------------------------------------------
     # Mutation helper

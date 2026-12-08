@@ -437,6 +437,23 @@ def _configure_di_container() -> None:
     _c.set_labor_payment_note_usecase = SetLaborPaymentNoteUseCase(_payment_note_repo, _PayNoteWorkerRepo(db.session))
     _c.list_labor_payment_notes_usecase = ListLaborPaymentNotesUseCase(_payment_note_repo)
 
+    # Wire closed labor months ("Chốt tháng", QĐ-10) — same late-injection pattern.
+    from app.infrastructure.adapters.sqlalchemy_labor_month_closure import SQLAlchemyLaborMonthClosureRepository
+    from app.application.labor.labor_month_closure_usecases import (
+        CloseLaborMonthUseCase,
+        ListLaborMonthClosuresUseCase,
+        RecordClosedMonthEditsUseCase,
+        ReopenLaborMonthUseCase,
+    )
+
+    _closure_repo = SQLAlchemyLaborMonthClosureRepository(db.session)
+    _c.close_labor_month_usecase = CloseLaborMonthUseCase(_closure_repo)
+    _c.reopen_labor_month_usecase = ReopenLaborMonthUseCase(_closure_repo)
+    _c.list_labor_month_closures_usecase = ListLaborMonthClosuresUseCase(_closure_repo)
+    _c.record_closed_month_edits_usecase = RecordClosedMonthEditsUseCase(
+        _closure_repo, entry_repo=_c.labor_entry_repository
+    )
+
     # Wire notes use-cases — done post-configure_container so we can pass db.session
     # directly without adding more params to configure_container's signature.
     _note_repo = SqlAlchemyNoteRepository(db.session)
@@ -1846,6 +1863,25 @@ def _configure_di_container() -> None:
             payment_method_repo=_pm,
             worker_reader=_worker_reader,
         )
+
+        # "Trả cả tháng" (S3-BE-2): the single payment's prepare(), one add_all, one commit.
+        if _c.get_owed_workers_usecase is not None:
+            from sqlalchemy.exc import IntegrityError as _IntegrityError
+
+            from app.application.labor.pay_month_usecase import PayMonthUseCase as _PayMonthUC
+            from app.infrastructure.adapters.sqlalchemy_labor_bulk_payment_batch import (
+                SQLAlchemyLaborBulkPaymentBatchRepository as _BatchRepo,
+            )
+
+            _c.pay_month_usecase = _PayMonthUC(
+                invoice_repo=_c.invoice_repository,
+                create_invoice_usecase=_c.create_invoice_usecase,
+                get_owed_workers_usecase=_c.get_owed_workers_usecase,
+                batches=_BatchRepo(db.session),
+                db_session=db.session,
+                is_unique_violation=lambda e: isinstance(e, _IntegrityError)
+                and "uq_labor_bulk_payment_batches_project_key" in str(getattr(e, "orig", e)),
+            )
 
     # -----------------------------------------------------------------------
     # Worker rate-change repo + use-cases (effective-dated pay-rate timeline)

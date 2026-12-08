@@ -58,26 +58,42 @@ from wiring import get_container
 logger = logging.getLogger(__name__)
 
 
-def _uploader_names(dtos: Iterable[AnalysisOutput]) -> dict[UUID, Optional[str]]:
+def _uploader_names(dtos: Iterable[AnalysisOutput], names_only_for: Optional[UUID] = None) -> dict[UUID, Optional[str]]:
     """Name to show for each analysis' uploader, read from the accounts.
 
     The project's member list cannot name an author who was never assigned
     (a company admin, platform ops) or has left the project, so the API does.
     Name, else real e-mail, else phone; None for an erased account (a
     phone-only account's synthetic address is an identifier, never shown).
+
+    D1, scope A: ``names_only_for`` is the caller's id when the caller is a worker of the site
+    (``caller_is_site_worker``). The other uploaders are then named by their display name only,
+    never by their e-mail or phone (None without a name); the caller's own uploads keep the label.
     """
     ids = {dto.uploader_user_id for dto in dtos}
     repo = get_container().project_analysis_repository
     if not ids or repo is None:
         return {}
+    own = str(names_only_for).replace("-", "") if names_only_for is not None else None
     return {
         user_id: (
             None
             if deleted_at is not None
-            else display_name or (None if is_placeholder_email(email) else email) or phone or None
+            else (
+                (display_name or None)
+                if own is not None and str(user_id).replace("-", "") != own
+                else display_name or (None if is_placeholder_email(email) else email) or phone or None
+            )
         )
         for user_id, display_name, email, phone, deleted_at in repo.find_uploaders(ids)
     }
+
+
+def _names_only_for(project_id: UUID, actor_id: UUID) -> Optional[UUID]:
+    """The caller's id when they are a worker of the site (D1 scope A), else None (full labels)."""
+    from app.api.v1.projects.labor_scope import caller_is_site_worker
+
+    return actor_id if caller_is_site_worker(project_id) else None
 
 
 def _serialize(dto: AnalysisOutput, uploader_names: dict[UUID, Optional[str]]) -> dict[str, Any]:
@@ -153,7 +169,7 @@ def list_analyses(project_id: UUID) -> Any:
         logger.exception("list_analyses unexpected error project_id=%s", project_id)
         return _err(500, "InternalError", "An unexpected error occurred.")
 
-    uploader_names = _uploader_names(page.items)
+    uploader_names = _uploader_names(page.items, _names_only_for(project_id, actor_id))
     return (
         jsonify(
             {
@@ -300,7 +316,7 @@ def get_analysis(project_id: UUID, analysis_id: UUID) -> Any:
         logger.exception("get_analysis unexpected error analysis_id=%s", analysis_id)
         return _err(500, "InternalError", "An unexpected error occurred.")
 
-    return jsonify(_serialize(out, _uploader_names([out]))), 200
+    return jsonify(_serialize(out, _uploader_names([out], _names_only_for(project_id, actor_id)))), 200
 
 
 # ---------------------------------------------------------------------------

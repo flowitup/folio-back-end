@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Literal, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from app.api.v1.date_bounds import BusinessDate
 from app.api.v1.numeric_bounds import MAX_LINE_QUANTITY, MAX_LINE_TOTAL, MAX_LINE_UNIT_PRICE
@@ -135,6 +135,10 @@ class CreateInvoiceSchema(BaseModel):
     highlight_color: Optional[HighlightColorLiteral] = None
     # Company cash advance — only valid when type='released_funds' (use-case enforced).
     is_cash_advance: bool = False
+    # Flag "Không phải tiền NH" (S3-BE-10) — only valid on a manual release: type
+    # 'released_funds', not a cash advance (use-case enforced). A JSON boolean ("true",
+    # 1, "yes" are refused: a money switch never flips on a loose value); null = false.
+    not_bank_money: Optional[StrictBool] = False
 
 
 class UpdateInvoiceSchema(BaseModel):
@@ -171,6 +175,10 @@ class UpdateInvoiceSchema(BaseModel):
     # exclude_unset semantics: absent → keep; true → set (released_funds only);
     # false or null → clear (null is accepted for clients that send nulls uniformly).
     is_cash_advance: Optional[bool] = None
+    # Flag "Không phải tiền NH" (S3-BE-10): absent or null → keep (null never clears: a
+    # client that did not load the value must not move "Chưa giải ngân"); true → set
+    # (manual releases only); false → clear. A JSON boolean: "true", 1, "yes" are refused.
+    not_bank_money: Optional[StrictBool] = None
 
 
 _YYYY_MM = re.compile(r"^(19|20|21)\d{2}-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?$")

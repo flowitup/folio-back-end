@@ -18,10 +18,11 @@ class ProjectSpent:
     both would bill the same work twice. Whatever accrued but has not been settled is
     ``labor_unpaid``: owed to workers, not yet spent by anyone.
 
-    ``labor_unpaid`` reconciles per worker — the sum over workers of
-    ``max(0, accrued − paid)`` — so paying one worker ahead never cancels another's due,
-    and a labor invoice carrying no ``worker_id`` settles nobody. It is therefore not
-    ``labor_accrued − labor_paid``.
+    ``labor_unpaid`` reconciles per worker and per month — the sum over (worker, month) of
+    ``max(0, accrued − paid)`` — so paying one worker ahead never cancels another's due, a
+    month paid too much never cancels another month (each month's wages stand alone), and
+    a labor invoice carrying no ``worker_id`` or no ``service_month`` settles no month. It
+    is therefore not ``labor_accrued − labor_paid``.
 
     ``invoiced`` is the ledger figure: every non-``released_funds`` invoice, credit notes
     included (they carry negative lines). Unlike ``total`` it contains no accrual, so it

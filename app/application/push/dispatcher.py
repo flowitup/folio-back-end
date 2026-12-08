@@ -93,12 +93,16 @@ class PushDispatcher:
         exclude: Optional[UUID] = None,
         render: Optional[Callable[[str], Tuple[str, str]]] = None,
         record: bool = True,
+        push: bool = True,
     ) -> None:
         """Deliver to every recipient who still wants ``category``.
 
         ``record=False`` pushes without adding a bell activity entry: for news the bell
         already shows in its own section (attendance to validate, new company members), so
         one thing is listed and counted once.
+
+        ``push=False`` records the bell entry and sends no push: "Trả cả tháng" (S3-BE-2)
+        pushes its first row like a single payment and lists rows 2..N in the bell only.
 
         ``exclude`` drops the actor: nobody is notified about their own action. Recipient
         and token resolution stay synchronous (cheap indexed reads, and they must see the
@@ -113,6 +117,8 @@ class PushDispatcher:
             return
         if record:
             self._record_events(category, targets, title, body, data, render)
+        if not push:
+            return
         if self._preferences is not None:
             try:
                 targets -= self._preferences.muted_user_ids(list(targets), category)

@@ -110,6 +110,10 @@ def _model_to_entity(m: InvoiceModel) -> Invoice:
         worker_id=m.worker_id,
         is_cash_advance=bool(m.is_cash_advance),
         highlight_color=m.highlight_color,
+        bank_refunded_client_at=m.bank_refunded_client_at,
+        bank_refunded_client_by=m.bank_refunded_client_by,
+        not_bank_money_at=m.not_bank_money_at,
+        not_bank_money_by=m.not_bank_money_by,
     )
 
 
@@ -137,7 +141,38 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
         self._session = session
 
     def create(self, invoice: Invoice) -> Invoice:
-        model = InvoiceModel(
+        model = self._to_model(invoice)
+        self._session.add(model)
+        try:
+            self._session.commit()
+        except IntegrityError as e:
+            self._session.rollback()
+            # Unique constraint on (project_id, invoice_number) was violated due
+            # to a concurrent request generating the same sequential number.
+            if "uq_project_invoice_number" in str(e.orig):
+                raise InvoiceNumberConflictError("Invoice number conflict, please retry") from e
+            raise
+        return _model_to_entity(model)
+
+    def add_all(self, invoices: List[Invoice]) -> List[Invoice]:
+        """Insert several invoices in the caller's transaction: one flush, never a commit.
+
+        "Trả cả tháng" (S3-BE-2) writes one labor row per worker this way, then its batch
+        record, then commits once: all or nothing. Nothing is rolled back here either; on
+        an error the caller rolls the whole transaction back.
+        """
+        models = [self._to_model(invoice) for invoice in invoices]
+        self._session.add_all(models)
+        try:
+            self._session.flush()
+        except IntegrityError as e:
+            if "uq_project_invoice_number" in str(e.orig):
+                raise InvoiceNumberConflictError("Invoice number conflict, please retry") from e
+            raise
+        return [_model_to_entity(m) for m in models]
+
+    def _to_model(self, invoice: Invoice) -> InvoiceModel:
+        return InvoiceModel(
             id=invoice.id,
             project_id=invoice.project_id,
             invoice_number=invoice.invoice_number,
@@ -163,18 +198,11 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
             worker_id=invoice.worker_id,
             is_cash_advance=invoice.is_cash_advance,
             highlight_color=invoice.highlight_color,
+            bank_refunded_client_at=invoice.bank_refunded_client_at,
+            bank_refunded_client_by=invoice.bank_refunded_client_by,
+            not_bank_money_at=invoice.not_bank_money_at,
+            not_bank_money_by=invoice.not_bank_money_by,
         )
-        self._session.add(model)
-        try:
-            self._session.commit()
-        except IntegrityError as e:
-            self._session.rollback()
-            # Unique constraint on (project_id, invoice_number) was violated due
-            # to a concurrent request generating the same sequential number.
-            if "uq_project_invoice_number" in str(e.orig):
-                raise InvoiceNumberConflictError("Invoice number conflict, please retry") from e
-            raise
-        return _model_to_entity(model)
 
     def find_by_id(self, invoice_id: UUID) -> Optional[Invoice]:
         model = self._session.query(InvoiceModel).filter_by(id=invoice_id).first()
@@ -227,6 +255,12 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
         model.worker_id = invoice.worker_id
         model.is_cash_advance = invoice.is_cash_advance
         model.highlight_color = invoice.highlight_color
+        # The tick rides on the entity, so every with_updates() path keeps it
+        # (FundsReleaseAdapter.sync_funds_release when a facture's amount changes).
+        model.bank_refunded_client_at = invoice.bank_refunded_client_at
+        model.bank_refunded_client_by = invoice.bank_refunded_client_by
+        model.not_bank_money_at = invoice.not_bank_money_at
+        model.not_bank_money_by = invoice.not_bank_money_by
         self._session.commit()
         return _model_to_entity(model)
 

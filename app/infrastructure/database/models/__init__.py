@@ -30,6 +30,7 @@ from app.infrastructure.database.models.push_device import PushDeviceOrm
 from app.infrastructure.database.models.notification_preference import NotificationPreferenceModel
 from app.infrastructure.database.models.chat_push_marker import ChatPushMarkerModel
 from app.infrastructure.database.models.notification_event import NotificationEventModel
+from app.infrastructure.database.models.scheduled_reminder import ScheduledReminderLogModel
 from app.infrastructure.database.models.billing_document import BillingDocumentModel
 from app.infrastructure.database.models.billing_document_template import BillingDocumentTemplateModel
 
@@ -44,6 +45,11 @@ from app.infrastructure.database.models.project_photo import ProjectPhotoRow
 from app.infrastructure.database.models.labor_activity import LaborActivityModel
 from app.infrastructure.database.models.labor_day_description import LaborDayDescriptionModel
 from app.infrastructure.database.models.labor_payment_note import LaborPaymentNoteModel
+from app.infrastructure.database.models.labor_month_closure import (
+    LaborMonthClosureEditModel,
+    LaborMonthClosureModel,
+)
+from app.infrastructure.database.models.labor_bulk_payment_batch import LaborBulkPaymentBatchModel
 from app.infrastructure.database.models.bibliotheque_supplier import BibliothequeSupplierModel
 from app.infrastructure.database.models.bibliotheque_product import BibliothequeProductModel
 from app.infrastructure.database.models.bibliotheque_purchase import BibliothequePurchaseModel
@@ -55,6 +61,7 @@ from app.infrastructure.database.models.chiffrage_quote import ChiffrageQuoteMod
 from app.infrastructure.database.models.chiffrage_unit import ChiffrageUnitModel
 from app.infrastructure.database.models.chiffrage_store import ChiffrageStoreModel
 from app.infrastructure.database.models.chiffrage_room import ChiffrageRoomModel
+from app.infrastructure.database.models.chiffrage_phase import ChiffragePhaseModel
 from app.infrastructure.database.models.worker_rate_change import WorkerRateChangeModel
 from app.infrastructure.database.models.company_person import CompanyPersonModel
 from app.infrastructure.database.models.company_member_grant import CompanyMemberGrantModel
@@ -102,6 +109,9 @@ __all__ = [
     "LaborActivityModel",
     "LaborDayDescriptionModel",
     "LaborPaymentNoteModel",
+    "LaborMonthClosureModel",
+    "LaborMonthClosureEditModel",
+    "LaborBulkPaymentBatchModel",
     "BibliothequeSupplierModel",
     "BibliothequeProductModel",
     "BibliothequePurchaseModel",
@@ -114,12 +124,14 @@ __all__ = [
     "ChiffrageUnitModel",
     "ChiffrageStoreModel",
     "ChiffrageRoomModel",
+    "ChiffragePhaseModel",
     "CompanyPersonModel",
     "CompanyMemberGrantModel",
     "ApiKeyOrm",
     "NotificationPreferenceModel",
     "ChatPushMarkerModel",
     "NotificationEventModel",
+    "ScheduledReminderLogModel",
     "InvoiceAiImportModel",
     "AssistantMaterialImportModel",
     "AssistantJobModel",

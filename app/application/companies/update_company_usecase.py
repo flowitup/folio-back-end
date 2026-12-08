@@ -17,6 +17,7 @@ from app.application.companies.ports import (
     TransactionalSessionPort,
 )
 from app.domain.companies.exceptions import CompanyNotFoundError
+from app.domain.billing.legal_mentions import normalize_legal_mentions
 from app.domain.companies.sections import normalize_hidden_sections
 from app.domain.companies.masking import SENSITIVE_FIELDS, is_masked, mask_company
 
@@ -67,6 +68,9 @@ class UpdateCompanyUseCase:
             updates["prefix_override"] = inp.prefix_override
         if inp.hidden_sections is not None:
             updates["hidden_sections"] = normalize_hidden_sections(inp.hidden_sections)
+        if inp.legal_mentions is not None:
+            # Replaces every line; printed only on documents created from now on (S3-BE-3).
+            updates["legal_mentions"] = normalize_legal_mentions(inp.legal_mentions)
         # Nullable fields — None in input means "leave unchanged"; an explicit
         # null from the client arrives in inp.clear_fields instead (below).
         for field in ("siret", "tva_number", "iban", "bic", "logo_url", "default_payment_terms"):

@@ -220,6 +220,10 @@ class ImportBillingDocumentUseCase:
             **issuer_snapshot,
         )
 
+        # No legal-lines copy and no "Objet" copy: an imported document was issued before Folio, so
+        # it is an old document for card C3 and prints as before (PO ruling Q7, 15:34Z). A clone of it,
+        # or a facture converted from it, is new and takes the copy on its own creation path.
+
         # 8. Persist — wrap IntegrityError on unique-constraint violation
         try:
             with db_session.begin_nested():

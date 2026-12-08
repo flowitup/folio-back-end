@@ -12,6 +12,8 @@ from app.domain.entities.invoice import HIGHLIGHT_COLORS, Invoice, InvoiceType, 
 from app.domain.exceptions.invoice_exceptions import (
     AppliedAmountExceedsTargetError,
     CashAdvanceNotAllowedError,
+    NOT_BANK_MONEY_NOT_ALLOWED,
+    NotBankMoneyNotAllowedError,
     InvalidInvoiceDataError,
     RefundExceedsSourceError,
     ServiceMonthNotAllowedError,
@@ -61,6 +63,9 @@ class CreateInvoiceRequest:
     # Company cash advance — only valid when type == RELEASED_FUNDS. Marks the
     # release as company money handed to a person (excluded from released totals).
     is_cash_advance: bool = False
+    # Flag "Không phải tiền NH" (S3-BE-10): only on a manual release (released_funds,
+    # not a cash advance). The caller (created_by) is recorded as who set it.
+    not_bank_money: bool = False
 
 
 class CreateInvoiceUseCase:
@@ -77,6 +82,16 @@ class CreateInvoiceUseCase:
         self._worker_reader = worker_reader
 
     def execute(self, request: CreateInvoiceRequest) -> InvoiceResponse:
+        saved = self._repo.create(self.prepare(request))
+        return InvoiceResponse.from_entity(saved)
+
+    def prepare(self, request: CreateInvoiceRequest) -> Invoice:
+        """Validate the request and build the invoice, numbered, without saving it.
+
+        ``execute`` saves it at once; "Trả cả tháng" (S3-BE-2) prepares one per worker and
+        saves them all in one transaction, so numbering and validation stay the ones of a
+        single payment.
+        """
         # Validate recipient
         name = request.recipient_name.strip() if request.recipient_name else ""
         if not name:
@@ -243,6 +258,11 @@ class CreateInvoiceUseCase:
         # it on expense rows, so a stray flag there would only mislead readers.
         if request.is_cash_advance and request.type != InvoiceType.RELEASED_FUNDS:
             raise CashAdvanceNotAllowedError("is_cash_advance may only be set on invoices of type 'released_funds'")
+        # "Không phải tiền NH" marks a "Giải ngân" typed by a user as money that did not come
+        # from the bank (S3-BE-10). A new row is never automatic, so the type and the
+        # cash-advance flag decide.
+        if request.not_bank_money and (request.type != InvoiceType.RELEASED_FUNDS or request.is_cash_advance):
+            raise NotBankMoneyNotAllowedError(NOT_BANK_MONEY_NOT_ALLOWED)
 
         # Generate invoice number via repo
         invoice_number = self._repo.next_invoice_number(request.project_id)
@@ -270,7 +290,7 @@ class CreateInvoiceUseCase:
             worker_id=worker_id,
             highlight_color=request.highlight_color,
             is_cash_advance=bool(request.is_cash_advance),
+            not_bank_money_at=now if request.not_bank_money else None,
+            not_bank_money_by=request.created_by if request.not_bank_money else None,
         )
-
-        saved = self._repo.create(invoice)
-        return InvoiceResponse.from_entity(saved)
+        return invoice

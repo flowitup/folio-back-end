@@ -76,3 +76,24 @@ class WorkerNotInProjectError(InvalidInvoiceDataError):
     """
 
     pass
+
+
+class NotAClientPaymentError(InvalidInvoiceDataError):
+    """Raised when the tick "Ngân hàng đã hoàn cho khách" targets a row that is not a
+    client payment (the automatic release of a paid facture)."""
+
+    pass
+
+
+NOT_BANK_MONEY_NOT_ALLOWED = (
+    "'Không phải tiền NH' can only be set on a 'Giải ngân' typed by a user: not on a cash advance, "
+    "a client payment, a bank-refund release, an automatic row or any other type"
+)
+
+
+class NotBankMoneyNotAllowedError(InvalidInvoiceDataError):
+    """Raised when the flag "Không phải tiền NH" (S3-BE-10) targets a row that is not a
+    manual "Giải ngân": a cash advance, a client payment, a bank-refund release, an
+    orphaned automatic release, or any other type."""
+
+    pass

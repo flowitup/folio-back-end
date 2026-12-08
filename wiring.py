@@ -70,6 +70,12 @@ from app.application.labor.labor_day_description_usecases import (
     SetLaborDayDescriptionUseCase,
     ListLaborDayDescriptionsUseCase,
 )
+from app.application.labor.labor_month_closure_usecases import (
+    CloseLaborMonthUseCase,
+    ListLaborMonthClosuresUseCase,
+    RecordClosedMonthEditsUseCase,
+    ReopenLaborMonthUseCase,
+)
 from app.application.labor.labor_payment_note_usecases import (
     SetLaborPaymentNoteUseCase,
     ListLaborPaymentNotesUseCase,
@@ -174,6 +180,13 @@ from app.application.chiffrage.room_usecases import (
     DeleteRoomUseCase,
     ReorderRoomUseCase,
     UpdateRoomUseCase,
+)
+from app.application.chiffrage.phase_usecases import (
+    ListPostePhasesUseCase,
+    CreatePhaseUseCase,
+    DeletePhaseUseCase,
+    ReorderPhaseUseCase,
+    UpdatePhaseUseCase,
 )
 from app.application.chiffrage.store_usecases import (
     CreateStoreUseCase,
@@ -301,6 +314,8 @@ class Container:
     list_invoices_usecase: Optional[ListInvoicesUseCase] = None
     get_invoice_usecase: Optional[GetInvoiceUseCase] = None
     update_invoice_usecase: Optional[UpdateInvoiceUseCase] = None
+    # Tick "Ngân hàng đã hoàn cho khách" (S3-BE-6); typed loosely to keep the import local.
+    set_bank_refunded_client_usecase: Optional[Any] = None
     delete_invoice_usecase: Optional[DeleteInvoiceUseCase] = None
     get_labor_payments_summary_usecase: Optional[GetLaborPaymentsSummaryUseCase] = None
 
@@ -408,6 +423,11 @@ class Container:
     update_chiffrage_room_usecase: Optional[UpdateRoomUseCase] = None
     delete_chiffrage_room_usecase: Optional[DeleteRoomUseCase] = None
     reorder_chiffrage_room_usecase: Optional[ReorderRoomUseCase] = None
+    list_chiffrage_phases_usecase: Optional[ListPostePhasesUseCase] = None
+    create_chiffrage_phase_usecase: Optional[CreatePhaseUseCase] = None
+    update_chiffrage_phase_usecase: Optional[UpdatePhaseUseCase] = None
+    delete_chiffrage_phase_usecase: Optional[DeletePhaseUseCase] = None
+    reorder_chiffrage_phase_usecase: Optional[ReorderPhaseUseCase] = None
     chiffrage_image_storage: Optional[Any] = None  # ChiffrageImageStorage
     upload_chiffrage_article_image_usecase: Optional[UploadArticleImageUseCase] = None
     set_chiffrage_article_image_from_url_usecase: Optional[SetArticleImageFromUrlUseCase] = None
@@ -593,6 +613,9 @@ class Container:
     list_labor_entries_usecase: Optional[ListLaborEntriesUseCase] = None
     get_labor_summary_usecase: Optional[GetLaborSummaryUseCase] = None
     get_monthly_labor_summary_usecase: Optional[GetMonthlyLaborSummaryUseCase] = None
+    # Who is still owed, month by month (owner card C4; the C2 preview reads it too).
+    get_owed_workers_usecase: Optional[Any] = None  # GetOwedWorkersUseCase
+    pay_month_usecase: Optional[Any] = None  # PayMonthUseCase ("Trả cả tháng", S3-BE-2)
     # D3 day roster — wired in app/__init__.py once authz_reader exists (needs
     # worker_repository + labor_entry_repository + the company-aware authz reader).
     get_day_roster_usecase: Optional[Any] = None  # GetDayRosterUseCase
@@ -625,6 +648,13 @@ class Container:
     # Labor payment note use cases (one note per worker per month, Payments tab)
     set_labor_payment_note_usecase: Optional[SetLaborPaymentNoteUseCase] = None
     list_labor_payment_notes_usecase: Optional[ListLaborPaymentNotesUseCase] = None
+
+    # Closed labor months ("Chốt tháng", QĐ-10): close / reopen / list, and the
+    # recorder every write into a closed month goes through (never blocks).
+    close_labor_month_usecase: Optional[CloseLaborMonthUseCase] = None
+    reopen_labor_month_usecase: Optional[ReopenLaborMonthUseCase] = None
+    list_labor_month_closures_usecase: Optional[ListLaborMonthClosuresUseCase] = None
+    record_closed_month_edits_usecase: Optional[RecordClosedMonthEditsUseCase] = None
 
     # Worker rate-change use cases (effective-dated pay-rate timeline)
     set_worker_rate_change_usecase: Optional[SetWorkerRateChangeUseCase] = None
@@ -869,6 +899,20 @@ def configure_container(
             entry_repo=labor_entry_repository,
         )
 
+    # Who is still owed (C4): earned from the labor entries, paid from the labor invoices,
+    # names and is_active from the workers — the same reads as the two summary routes.
+    # Built before the labor export, which reads the same figures (S3-BE-7, B9).
+    owed_workers_usecase = None
+    if worker_repository and labor_entry_repository and invoice_repository:
+        from app.application.labor.owed_workers_usecase import GetOwedWorkersUseCase
+
+        owed_workers_usecase = GetOwedWorkersUseCase(
+            entry_repo=labor_entry_repository,
+            invoice_repo=invoice_repository,
+            worker_repo=worker_repository,
+        )
+        container.get_owed_workers_usecase = owed_workers_usecase
+
     if worker_repository and labor_entry_repository and project_repository:
         container.export_labor_usecase = ExportLaborUseCase(
             worker_repo=worker_repository,
@@ -879,6 +923,9 @@ def configure_container(
             # list_activities_usecase is wired later in app/__init__.py once
             # SQLAlchemyLaborActivityRepository is constructed (post-configure_container).
             # Default None is safe — PDF renders without activity section until re-wired.
+            # "Đã trả" / "Còn nợ" (S3-BE-7, B9): the owed list's own figures; None (no
+            # invoice repository) leaves both columns at 0.
+            owed_workers_usecase=owed_workers_usecase,
         )
 
     # Wire invoice use cases
@@ -887,6 +934,9 @@ def configure_container(
         container.list_invoices_usecase = ListInvoicesUseCase(invoice_repository)
         container.get_invoice_usecase = GetInvoiceUseCase(invoice_repository)
         container.update_invoice_usecase = UpdateInvoiceUseCase(invoice_repository)
+        from app.application.invoice.set_bank_refunded_client_usecase import SetBankRefundedClientUseCase
+
+        container.set_bank_refunded_client_usecase = SetBankRefundedClientUseCase(invoice_repository)
         # DeleteInvoice gets the attachment repo + storage so it can clean S3 before
         # the FK CASCADE drops the metadata rows (no S3 orphans on invoice delete).
         container.delete_invoice_usecase = DeleteInvoiceUseCase(
@@ -1121,6 +1171,12 @@ def configure_container(
     container.update_chiffrage_room_usecase = UpdateRoomUseCase(_chiffrage_repo, _chiffrage_session)
     container.delete_chiffrage_room_usecase = DeleteRoomUseCase(_chiffrage_repo, _chiffrage_session)
     container.reorder_chiffrage_room_usecase = ReorderRoomUseCase(_chiffrage_repo, _chiffrage_session)
+
+    container.list_chiffrage_phases_usecase = ListPostePhasesUseCase(_chiffrage_repo)
+    container.create_chiffrage_phase_usecase = CreatePhaseUseCase(_chiffrage_repo, _chiffrage_session)
+    container.update_chiffrage_phase_usecase = UpdatePhaseUseCase(_chiffrage_repo, _chiffrage_session)
+    container.delete_chiffrage_phase_usecase = DeletePhaseUseCase(_chiffrage_repo, _chiffrage_session)
+    container.reorder_chiffrage_phase_usecase = ReorderPhaseUseCase(_chiffrage_repo, _chiffrage_session)
 
     from app.infrastructure.adapters.chiffrage_image_storage import ChiffrageImageStorage
     from config import Config as _ChiffrageConfig

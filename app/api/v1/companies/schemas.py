@@ -10,7 +10,7 @@ import ipaddress
 import socket
 from decimal import Decimal
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, HttpUrl, field_validator
@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, HttpUrl, field_validator
 from app.api.v1.numeric_bounds import positive_cents
 from app.domain.companies.bank_details import compact_identifier, normalize_bic, normalize_iban
 from app.domain.companies.masking import is_masked
+from app.domain.billing.legal_mentions import normalize_legal_mentions
 from app.domain.companies.sections import normalize_hidden_sections
 
 
@@ -153,6 +154,13 @@ class UpdateCompanyRequest(_StrictBase):
     prefix_override: Optional[str] = Field(None, pattern=r"^[A-Z0-9]{1,8}$")
     # Sections hidden from every member's navigation; [] shows all, absent leaves unchanged.
     hidden_sections: Optional[list[str]] = None
+    # "Mặc định khi trả lương" (S3-BE-2, po.md §2.2): an active payment method of this
+    # company; an explicit null clears it, an absent key leaves it unchanged.
+    default_payment_method_id: Optional[UUID] = None
+    # Legal lines on NEW quotes and invoices (S3-BE-3, plan §4.3): registry keys and
+    # "extra_lines" only. The object replaces every line ({} clears them); absent or null
+    # leaves them unchanged. A value over its maximum length is refused, never cut.
+    legal_mentions: Optional[dict[str, Any]] = None
 
     @field_validator("hidden_sections", mode="after")
     @classmethod
@@ -160,6 +168,11 @@ class UpdateCompanyRequest(_StrictBase):
         if v is not None:
             normalize_hidden_sections(v)
         return v
+
+    @field_validator("legal_mentions", mode="after")
+    @classmethod
+    def validate_legal_mentions(cls, v: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+        return None if v is None else normalize_legal_mentions(v)
 
     @field_validator("siret", "tva_number", "iban", "bic", mode="before")
     @classmethod

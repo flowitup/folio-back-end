@@ -15,6 +15,7 @@ from app.application.billing._helpers import (
     _build_doc_from_inputs,
     _effective_prefix_from_company,
     _snapshot_issuer_from_company,
+    _stamp_new_document,
 )
 from app.application.billing.dtos import BillingDocumentResponse, CloneBillingDocumentInput
 from app.application.billing.ports import (
@@ -148,6 +149,8 @@ class CloneBillingDocumentUseCase:
             source_devis_id=None,  # plain clone — no audit trail link
         )
 
+        # The copy takes the company's lines and its site's "Objet" as they are today.
+        doc = _stamp_new_document(doc, company, self._project_repo)
         saved = self._doc_repo.save(doc)
         db_session.commit()
         return BillingDocumentResponse.from_entity(saved)

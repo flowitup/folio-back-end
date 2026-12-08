@@ -15,6 +15,7 @@ from app.application.billing._helpers import (
     _build_doc_from_inputs,
     _effective_prefix_from_company,
     _snapshot_issuer_from_company,
+    _stamp_new_document,
 )
 from app.application.billing.dtos import BillingDocumentResponse, ConvertDevisToFactureInput
 from app.application.billing.ports import (
@@ -158,6 +159,9 @@ class ConvertDevisToFactureUseCase:
             source_devis_id=source.id,  # audit trail
         )
 
+        # A facture converted from a devis, even an old one, is a new document: it takes
+        # the lines of today; the devis stays as it is.
+        facture = _stamp_new_document(facture, company, self._project_repo)
         saved = self._doc_repo.save(facture)
         db_session.commit()
         return BillingDocumentResponse.from_entity(saved)

@@ -9,7 +9,7 @@ Security notes:
 from __future__ import annotations
 
 import dataclasses
-from typing import Tuple
+from typing import Optional, Tuple
 from uuid import UUID
 
 from flask import Response, g, jsonify, request
@@ -59,6 +59,7 @@ from app.application.companies.join_code_usecases import JoinCodeNotFoundError
 from app.application.companies.update_company_usecase import CLEARABLE_FIELDS
 from app.application.labor.default_role_names import locale_from_accept_language, normalize_locale
 from app.application.usecases.otp_login import is_placeholder_email
+from app.domain.billing.legal_mentions import legal_mentions_schema
 from app.domain.companies.roles import CompanyRole
 from app.infrastructure.rate_limiter import limiter
 from wiring import get_container
@@ -229,7 +230,11 @@ def get_company(company_id: str):
     except CompanyNotFoundError:
         return _err("NotFound", f"Company {company_id} not found", 404)
 
-    return jsonify(_company_to_dict(result, caller_id))
+    data = _company_to_dict(result, caller_id)
+    # S3-BE-3: the registry the legal-lines form is drawn from (key, French name, printed
+    # label, where it prints, maximum length, order; then the free lines' limits).
+    data["legal_mentions_schema"] = legal_mentions_schema()
+    return jsonify(data)
 
 
 # ---------------------------------------------------------------------------
@@ -273,21 +278,44 @@ def update_company(company_id: str):
         default_payment_terms=body.default_payment_terms,
         prefix_override=body.prefix_override,
         hidden_sections=body.hidden_sections,
+        legal_mentions=body.legal_mentions,
         # An explicit null clears the field; an absent key, or a masked value sent
         # back (the schema turns it into None), leaves it unchanged.
         clear_fields=frozenset(f for f in CLEARABLE_FIELDS if f in payload and payload[f] is None),
     )
 
     from app import db
+    from app.infrastructure.adapters.sqlalchemy_company_default_payment_method import (
+        InvalidDefaultPaymentMethodError,
+        SQLAlchemyCompanyDefaultPaymentMethod,
+    )
+
+    default_method = SQLAlchemyCompanyDefaultPaymentMethod(db.session)
+    if "default_payment_method_id" in payload:
+        # Staged before the company update, which commits both; refused first, so a bad
+        # method saves nothing. The right is the one that edits payment methods (admin).
+        try:
+            default_method.set(company_uuid, body.default_payment_method_id)
+        except InvalidDefaultPaymentMethodError as exc:
+            db.session.rollback()
+            return _err("ValidationError", str(exc), 400)
 
     try:
         result = get_container().update_company_usecase.execute(inp, db.session)
     except CompanyNotFoundError:
+        db.session.rollback()
         return _err("NotFound", f"Company {company_id} not found", 404)
     except ForbiddenCompanyError:
+        db.session.rollback()
         return _err("Forbidden", "Admin permission required", 403)
 
-    return jsonify(_company_to_dict(result, caller_id))
+    d = _company_to_dict(result, caller_id)
+    d["default_payment_method_id"] = _str_or_none(default_method.get(company_uuid))
+    return jsonify(d)
+
+
+def _str_or_none(value) -> Optional[str]:
+    return str(value) if value is not None else None
 
 
 # ---------------------------------------------------------------------------

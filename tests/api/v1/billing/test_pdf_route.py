@@ -147,13 +147,18 @@ class TestPdfContent:
 
         pdf = inv_client.get(f"/api/v1/billing-documents/{doc['id']}/pdf", headers=_auth(billing_token))
         text = _pdf_text(pdf.data)
-        assert "Objet : Chantier Lilas — 5 rue des Lilas" in text
+        # S3-BE-3 (po.md §3.5): a document created now prints the site's address as its Objet;
+        # the site's name stays on the project row of the table. Documents created before
+        # print "Objet : <name> — <address>" as they did (test_billing_document_render_baseline).
+        assert "Objet : 5 rue des Lilas" in text
+        assert "Objet : Chantier Lilas" not in text and "Chantier Lilas — 5 rue des Lilas" in text
         assert "Clé chez le gardien" in text and "Bon pour accord" in text
 
         xlsx = inv_client.get(f"/api/v1/billing-documents/{doc['id']}/xlsx", headers=_auth(billing_token))
         assert xlsx.status_code == 200
         values = [c.value for row in load_workbook(BytesIO(xlsx.data)).active.iter_rows() for c in row]
         assert "Objet/Opération" in values and "Chantier Lilas" in values and "5 rue des Lilas" in values
+        assert values.count("Chantier Lilas") == 1  # the project row of the table, no longer the Objet
 
     def test_pdf_that_cannot_be_laid_out_is_a_json_422(self, inv_client, billing_token, seeded_doc):
         from unittest.mock import patch

@@ -62,6 +62,16 @@ def export_invoices(project_id: str):
     container = get_container()
     requester_label = get_requester_label(container.user_repository)
 
+    # --- The company's purse methods, for the "Quỹ" column (S3-BE-7): the list's own lookup ---
+    from app.api.v1.invoices.invoice_routes import (
+        _get_project_company_id,
+        _load_company_and_personal_payment_method_ids,
+    )
+
+    company_pm_ids, personal_pm_ids = _load_company_and_personal_payment_method_ids(
+        _get_project_company_id(UUID(project_id))
+    )
+
     # --- Execute use-case ---
     try:
         result = container.export_invoices_usecase.execute(
@@ -78,6 +88,8 @@ def export_invoices(project_id: str):
                     frozenset() if caller_sees_budget(project_id) else frozenset({InvoiceType.RELEASED_FUNDS})
                 ),
                 locale=query.locale,
+                company_payment_method_ids=frozenset(company_pm_ids),
+                personal_payment_method_ids=frozenset(personal_pm_ids),
             )
         )
     except ProjectNotFoundError:

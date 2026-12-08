@@ -63,6 +63,9 @@ class UpdateCompanyInput:
     prefix_override: Optional[str] = None
     # None leaves the list unchanged; [] shows every section again.
     hidden_sections: Optional[list[str]] = None
+    # Legal lines on NEW quotes and invoices (S3-BE-3). None leaves them unchanged; the
+    # object sent replaces them all ({} clears every line).
+    legal_mentions: Optional[dict] = None
     # Optional fields the caller explicitly sent as null: stored as NULL. A None
     # field above that is not listed here is left unchanged.
     clear_fields: frozenset[str] = frozenset()
@@ -191,6 +194,8 @@ class CompanyResponse:
     # Only serialised for superadmins (see routes._company_to_dict).
     join_code: Optional[str] = None
     hidden_sections: list[str] = field(default_factory=list)
+    # S3-BE-3: the company's legal lines (registry keys with a value, then extra_lines).
+    legal_mentions: dict = field(default_factory=dict)
 
     @staticmethod
     def from_entity(company: Company) -> "CompanyResponse":
@@ -211,6 +216,7 @@ class CompanyResponse:
             prefix_override=company.prefix_override,
             join_code=company.join_code,
             hidden_sections=list(company.hidden_sections),
+            legal_mentions=dict(company.legal_mentions or {}),
         )
 
 

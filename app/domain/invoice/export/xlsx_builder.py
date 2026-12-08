@@ -32,10 +32,14 @@ from app.domain.labor.export.xlsx_builder import EUR_FR_FORMAT  # noqa: F401
 
 from app.domain.invoice.export.format import (
     format_generated_at,
+    invoice_purse,
     invoice_type_label,
     is_funding,
     is_funding_subtotal,
     month_label,
+    purse_label,
+    export_vat_split,
+    refund_state_label,
     round_cents,
     subtotal_type_label,
 )
@@ -83,6 +87,13 @@ _LABOR_TYPE_SHEET_HEADERS = [
     "col_total",
 ]
 _LABOR_TYPE_SHEET_COL_WIDTHS = [18, 12, 30, 20, 8, 16, 16]
+
+# S3-BE-7 (B9): four columns appended LAST to every row table (the Summary list and each
+# type sheet), after the Total column, which keeps its place: HT, TVA, the purse as the
+# Chi phí list names it, the refund state in words (never an amount).
+_EXTRA_HEADERS = ["col_ht", "col_vat", "col_purse", "col_refund_status"]
+_EXTRA_COL_WIDTHS = [16, 14, 22, 40]
+_EXTRA_CURRENCY = {0, 1}  # HT, TVA
 
 _SUBTYPE_HEADERS = ["col_type", "col_invoice_count", "col_total"]
 _SUBTYPE_COL_WIDTHS = [16, 16, 18]
@@ -134,6 +145,37 @@ def _set_col_widths(ws: Worksheet, widths: List[int]) -> None:
 def _money(value: Decimal) -> float:
     """A currency cell's value: the amount rounded to the cent, as a float Excel can sum."""
     return float(round_cents(value))
+
+
+def _write_extra_headers(ws: Worksheet, row: int, first_col: int, locale: str) -> None:
+    """The four S3-BE-7 headers from `first_col` on, styled like the row's other headers."""
+    thin = _thin_border()
+    fill = _header_fill()
+    for i, key in enumerate(_EXTRA_HEADERS):
+        cell = safe_cell(ws, row, first_col + i, t(locale, key))
+        cell.font = _bold_font()
+        cell.border = thin
+        cell.fill = fill
+        cell.alignment = Alignment(horizontal="center")
+
+
+def _write_extra_cells(ws: Worksheet, row: int, first_col: int, inv: Invoice, context: InvoiceExportContext) -> None:
+    """HT, TVA, purse and refund state of one row, from `first_col` on."""
+    thin = _thin_border()
+    ht, tva = export_vat_split(inv)
+    purse = invoice_purse(inv, context.company_payment_method_ids, context.personal_payment_method_ids)
+    values = [
+        _money(ht) if ht is not None else None,
+        _money(tva) if tva is not None else None,
+        purse_label(purse, context.locale) or None,
+        refund_state_label(inv, purse, context.locale) or None,
+    ]
+    for i, val in enumerate(values):
+        cell = safe_cell(ws, row, first_col + i, val)
+        cell.border = thin
+        if i in _EXTRA_CURRENCY:
+            cell.number_format = EUR_FR_FORMAT
+            cell.alignment = Alignment(horizontal="right")
 
 
 def _merge_and_write(ws: Worksheet, row: int, start_col: int, end_col: int, value: str, font: Font) -> None:
@@ -265,7 +307,9 @@ def _write_subtotals_section(ws: Worksheet, start_row: int, subtotals: List[Type
     return data_row + 1  # blank spacer
 
 
-def _write_invoice_rows(ws: Worksheet, first_row: int, invoices: List[Invoice], locale: str) -> int:
+def _write_invoice_rows(
+    ws: Worksheet, first_row: int, invoices: List[Invoice], locale: str, context: InvoiceExportContext
+) -> int:
     """Write one row per invoice from `first_row`. Returns the next free row."""
     thin = _thin_border()
     total_col = len(_INVOICE_HEADERS) - 1
@@ -290,6 +334,7 @@ def _write_invoice_rows(ws: Worksheet, first_row: int, invoices: List[Invoice], 
                 cell.alignment = Alignment(horizontal="center")
             elif col_idx == 1:
                 cell.number_format = "YYYY-MM-DD"
+        _write_extra_cells(ws, data_row, len(_INVOICE_HEADERS) + 1, inv, context)
         data_row += 1
     return data_row
 
@@ -298,7 +343,8 @@ def _write_total_band(ws: Worksheet, row: int, label: str, amount: Decimal) -> N
     """A bold total row with a thick top border: label in column A, amount in the Total column."""
     thick = _thick_top_border()
     grand_fill = _grand_total_fill()
-    for col in range(1, len(_INVOICE_HEADERS) + 1):
+    # The band runs under the four S3-BE-7 columns too; its amount stays in the Total column.
+    for col in range(1, len(_INVOICE_HEADERS) + len(_EXTRA_HEADERS) + 1):
         cell = ws.cell(row=row, column=col)
         cell.border = thick
         cell.fill = grand_fill
@@ -312,7 +358,9 @@ def _write_total_band(ws: Worksheet, row: int, label: str, amount: Decimal) -> N
     total_cell.alignment = Alignment(horizontal="right")
 
 
-def _write_invoices_section(ws: Worksheet, start_row: int, bundle: InvoiceBundle, locale: str) -> int:
+def _write_invoices_section(
+    ws: Worksheet, start_row: int, bundle: InvoiceBundle, locale: str, context: InvoiceExportContext
+) -> int:
     """'Invoices' heading + header + the expense rows and their total, then the
     funding rows (released funds, cash advances) in a section of their own with
     their totals, so each total is the sum of the rows right above it. Returns next_row.
@@ -330,12 +378,13 @@ def _write_invoices_section(ws: Worksheet, start_row: int, bundle: InvoiceBundle
             cell.border = thin
             cell.fill = fill
             cell.alignment = Alignment(horizontal="center")
+        _write_extra_headers(ws, row, len(_INVOICE_HEADERS) + 1, locale)
 
     row = start_row
     if expenses:
         safe_cell(ws, row, 1, t(locale, "invoices")).font = _bold_font(11)
         header(row + 1)
-        row = _write_invoice_rows(ws, row + 2, expenses, locale)
+        row = _write_invoice_rows(ws, row + 2, expenses, locale, context)
         # The same total as the KPI table: the expense rows above, released funds left out.
         _write_total_band(ws, row, t(locale, "grand_total_row"), bundle.grand_total)
         row += 2
@@ -343,7 +392,7 @@ def _write_invoices_section(ws: Worksheet, start_row: int, bundle: InvoiceBundle
     if funding:
         safe_cell(ws, row, 1, t(locale, "financing")).font = _bold_font(11)
         header(row + 1)
-        row = _write_invoice_rows(ws, row + 2, funding, locale)
+        row = _write_invoice_rows(ws, row + 2, funding, locale, context)
         released = [inv for inv in funding if not inv.is_cash_advance]
         advances = [inv for inv in funding if inv.is_cash_advance]
         if released:
@@ -404,6 +453,7 @@ def _write_type_sheet(
         cell.border = thin
         cell.fill = fill
         cell.alignment = Alignment(horizontal="center")
+    _write_extra_headers(ws, hdr_row, len(headers) + 1, context.locale)
 
     # Data rows
     sorted_invoices = sorted(invoices, key=_invoice_sort_key)
@@ -427,6 +477,7 @@ def _write_type_sheet(
             elif is_labor and col_idx == 5:
                 # Payment month is month-granular; render as MM/YYYY to match the PDF export.
                 cell.number_format = "MM/YYYY"
+        _write_extra_cells(ws, data_row, len(headers) + 1, inv, context)
         data_row += 1
 
     # Footer total row
@@ -446,7 +497,7 @@ def _write_type_sheet(
     total_cell.border = thick
     total_cell.alignment = Alignment(horizontal="right")
 
-    _set_col_widths(ws, col_widths)
+    _set_col_widths(ws, col_widths + _EXTRA_COL_WIDTHS)
 
 
 # ---------------------------------------------------------------------------
@@ -495,9 +546,9 @@ def build_xlsx(context: InvoiceExportContext, bundle: InvoiceBundle) -> bytes:
     )
 
     # Invoices table + grand total
-    _write_invoices_section(ws_summary, start_row=next_row, bundle=bundle, locale=context.locale)
+    _write_invoices_section(ws_summary, start_row=next_row, bundle=bundle, locale=context.locale, context=context)
 
-    _set_col_widths(ws_summary, _INVOICE_COL_WIDTHS)
+    _set_col_widths(ws_summary, _INVOICE_COL_WIDTHS + _EXTRA_COL_WIDTHS)
 
     # Per-type sheets — one per type that has invoices (maintain canonical order).
     # OTHERS and RETURN are included so new types never trigger a KeyError. Cash

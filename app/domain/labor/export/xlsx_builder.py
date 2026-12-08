@@ -59,6 +59,9 @@ _SUMMARY_HEADERS = [
     "priced_cost",
     "bonus_cost",
     "total_priced_bonus",
+    # S3-BE-7 (B9): appended LAST, so every earlier column keeps its place and value.
+    "col_paid",
+    "col_still_owed",
 ]
 
 _DETAIL_HEADERS = [
@@ -72,15 +75,16 @@ _DETAIL_HEADERS = [
 ]
 
 # Column widths per section header label
-_SUMMARY_COL_WIDTHS = [30, 12, 12, 12, 12, 15, 15, 22]
+_SUMMARY_COL_WIDTHS = [30, 12, 12, 12, 12, 15, 15, 22, 15, 15]
 _DETAIL_COL_WIDTHS = [12, 30, 18, 26, 15, 15, 30]
 
 # Openpyxl column letters for summary / detail
 _SUMMARY_COLS = [get_column_letter(i + 1) for i in range(len(_SUMMARY_HEADERS))]
 _DETAIL_COLS = [get_column_letter(i + 1) for i in range(len(_DETAIL_HEADERS))]
 
-# Currency column indices (0-based) in summary table: Priced cost=5, Bonus cost=6, Total=7
-_SUMMARY_CURRENCY_COLS = {5, 6, 7}
+# Currency column indices (0-based) in summary table: Priced cost=5, Bonus cost=6, Total=7,
+# Đã trả (paid)=8, Còn nợ (still owed)=9
+_SUMMARY_CURRENCY_COLS = {5, 6, 7, 8, 9}
 # Currency column index in detail table: Effective cost=5
 _DETAIL_CURRENCY_COLS = {5}
 
@@ -101,6 +105,9 @@ class _AggRow:
     priced_cost: float  # total_cost - bonus_cost
     bonus_cost: float
     total_cost: float  # priced_cost + bonus_cost
+    # "Đã trả" / "Còn nợ" (S3-BE-7): sums of the per-month figures, each month on its own.
+    paid: Decimal = Decimal("0")
+    owed: Decimal = Decimal("0")
 
 
 # ---------------------------------------------------------------------------
@@ -142,6 +149,7 @@ def _aggregate_across_buckets(buckets: List[MonthBucket]) -> List[_AggRow]:
     for bucket in buckets:
         for row in bucket.summary.rows:
             priced = row.total_cost - row.bonus_cost
+            pay = bucket.pay_of(row.worker_id)
             if row.worker_id not in agg:
                 agg[row.worker_id] = _AggRow(
                     worker_id=row.worker_id,
@@ -153,6 +161,8 @@ def _aggregate_across_buckets(buckets: List[MonthBucket]) -> List[_AggRow]:
                     priced_cost=priced,
                     bonus_cost=row.bonus_cost,
                     total_cost=row.total_cost,
+                    paid=pay.paid,
+                    owed=pay.owed,
                 )
             else:
                 a = agg[row.worker_id]
@@ -163,6 +173,8 @@ def _aggregate_across_buckets(buckets: List[MonthBucket]) -> List[_AggRow]:
                 a.priced_cost += priced
                 a.bonus_cost += row.bonus_cost
                 a.total_cost += row.total_cost
+                a.paid += pay.paid
+                a.owed += pay.owed
 
     return sorted(agg.values(), key=lambda r: r.worker_name)
 
@@ -172,6 +184,7 @@ def _month_agg_rows(bucket: MonthBucket) -> List[_AggRow]:
     rows: List[_AggRow] = []
     for r in bucket.summary.rows:
         priced = r.total_cost - r.bonus_cost
+        pay = bucket.pay_of(r.worker_id)
         rows.append(
             _AggRow(
                 worker_id=r.worker_id,
@@ -183,6 +196,8 @@ def _month_agg_rows(bucket: MonthBucket) -> List[_AggRow]:
                 priced_cost=priced,
                 bonus_cost=r.bonus_cost,
                 total_cost=r.total_cost,
+                paid=pay.paid,
+                owed=pay.owed,
             )
         )
     return sorted(rows, key=lambda r: r.worker_name)
@@ -252,6 +267,8 @@ def _write_summary_table(
             agg.priced_cost,
             agg.bonus_cost,
             agg.total_cost,
+            agg.paid,
+            agg.owed,
         ]
         for col_idx, val in enumerate(values):
             cell = safe_cell(ws, r, col_idx + 1, val)
@@ -275,6 +292,8 @@ def _write_summary_table(
         sum(r.priced_cost for r in agg_rows),
         sum(r.bonus_cost for r in agg_rows),
         sum(r.total_cost for r in agg_rows),
+        sum((r.paid for r in agg_rows), Decimal("0")),
+        sum((r.owed for r in agg_rows), Decimal("0")),
     ]
     for col_idx, val in enumerate(totals):
         cell = safe_cell(ws, footer_row, col_idx + 1, val)

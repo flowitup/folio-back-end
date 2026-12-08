@@ -98,6 +98,8 @@ def serialize_doc_to_orm(doc: BillingDocument, model: "BillingDocumentModel") ->
     model.issuer_bic = doc.issuer_bic
     model.issuer_logo_url = doc.issuer_logo_url
     model.source_devis_id = doc.source_devis_id
+    model.issuer_legal_mentions = dict(doc.issuer_legal_mentions) if doc.issuer_legal_mentions is not None else None
+    model.objet_text = doc.objet_text
     model.created_at = doc.created_at
     model.updated_at = doc.updated_at
 
@@ -142,6 +144,8 @@ def deserialize_orm_to_doc(model: "BillingDocumentModel") -> BillingDocument:
         issuer_bic=model.issuer_bic,
         issuer_logo_url=model.issuer_logo_url,
         source_devis_id=UUID(str(model.source_devis_id)) if model.source_devis_id else None,
+        issuer_legal_mentions=dict(model.issuer_legal_mentions) if model.issuer_legal_mentions is not None else None,
+        objet_text=model.objet_text,
         created_at=created_at,
         updated_at=updated_at,
     )

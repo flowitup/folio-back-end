@@ -12,6 +12,7 @@ from app.application.billing._helpers import (
     _funds_release_items,
     _release_allowed,
     _items_from_inputs,
+    _objet_text,
 )
 from app.application.billing.dtos import (
     CLEARABLE_BILLING_FIELDS,
@@ -140,6 +141,11 @@ class UpdateBillingDocumentUseCase:
 
         if inp.update_project_id:
             updates["project_id"] = inp.project_id  # may be None to unlink
+            if doc.prints_creation_snapshot and inp.project_id != doc.project_id:
+                # S3-BE-3: a new document's "Objet" is its site's, copied when the site is
+                # linked. Linked to another site (or unlinked), it takes that site's; the
+                # same site sent again keeps the copy. Older documents still read it live.
+                updates["objet_text"] = _objet_text(self._project_repo, inp.project_id)
 
         if inp.issue_date is not None:
             updates["issue_date"] = inp.issue_date

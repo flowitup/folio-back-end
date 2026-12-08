@@ -11,7 +11,7 @@ import dataclasses
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Mapping, Optional
+from typing import Any, Mapping, Optional
 from uuid import UUID
 
 from app.domain.billing.enums import BillingDocumentKind, BillingDocumentStatus
@@ -88,9 +88,22 @@ class BillingDocument:
     # --- devis → facture conversion audit trail ---
     source_devis_id: Optional[UUID] = None
 
+    # --- S3-BE-3 (plan §4.3): what a NEW document prints, copied when it is created ---
+    # The company's legal lines (a dict, {} when it had none) and the "Objet" text (the
+    # site's address). Both None = a document created before S3-BE-3: it prints as before
+    # ("Objet : <site name> — <address>" read live, and the built-in late-payment note).
+    issuer_legal_mentions: Optional[Mapping[str, Any]] = None
+    objet_text: Optional[str] = None
+
     # ------------------------------------------------------------------
     # Computed totals — derived from items, never stored
     # ------------------------------------------------------------------
+
+    @property
+    def prints_creation_snapshot(self) -> bool:
+        """True for a document created since S3-BE-3: it prints its own copy of the
+        legal lines and of "Objet". False for every older document (both copies None)."""
+        return self.issuer_legal_mentions is not None or self.objet_text is not None
 
     @property
     def total_ht(self) -> Decimal:

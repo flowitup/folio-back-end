@@ -50,6 +50,7 @@ def deserialize_company_orm(row: CompanyModel) -> Company:
         join_code=row.join_code,
         default_phone_region=row.default_phone_region or "FR",
         hidden_sections=tuple(row.hidden_sections or ()),
+        legal_mentions=dict(row.legal_mentions or {}),
         created_by=row.created_by,
         created_at=_ensure_utc(row.created_at),
         updated_at=_ensure_utc(row.updated_at),
@@ -71,6 +72,7 @@ def serialize_company_to_orm(company: Company, row: CompanyModel) -> None:
     row.join_code = company.join_code
     row.default_phone_region = company.default_phone_region
     row.hidden_sections = list(company.hidden_sections)
+    row.legal_mentions = dict(company.legal_mentions or {})
     row.created_by = company.created_by
     row.created_at = company.created_at
     row.updated_at = company.updated_at

@@ -195,6 +195,13 @@ class TestRequestEnrichment:
         post_op = spec["paths"]["/api/v1/projects"]["post"]
         assert "requestBody" in post_op
 
+    def test_notifications_declares_its_locale_query(self, spec):
+        """The route reads ?locale= for the activity feed; the phone's generated client needs it declared."""
+        params = spec["paths"]["/api/v1/notifications"]["get"]["parameters"]
+        locale = next(p for p in params if p["name"] == "locale")
+        assert locale["in"] == "query" and locale["required"] is False
+        assert locale["schema"]["enum"] == ["vi", "fr", "en"] and locale["schema"]["default"] == "vi"
+
     def test_create_project_request_schema_registered(self, spec):
         schemas = spec.get("components", {}).get("schemas", {})
         assert "CreateProjectRequest" in schemas

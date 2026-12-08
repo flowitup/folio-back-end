@@ -17,7 +17,9 @@ Pages 2..N+1 — one polished invoice per page:
   3. Items table: Description | Qty | Unit price | [VAT %] | Total (zebra #fafafa rows);
      the VAT column only when a line carries VAT, as on the app's print page
   4. Grand-total band: full-width bold row, light grey background, top border,
-     preceded by "Total HT" / "VAT" rows when the VAT column is shown
+     preceded by "Total HT" / "VAT" rows when the VAT column is shown;
+     under it "Purse: …" and "Refund status: …" when the row has a purse /
+     is tracked for a refund (S3-BE-7; the list of page 1 has no such column)
   5. Notes section (only if notes non-empty)
 
 Page footer (every page):
@@ -74,12 +76,16 @@ from app.domain.labor.export.format import format_decimal_fr, format_eur_fr, for
 from app.domain.invoice.export.format import (
     format_generated_at,
     invoice_item_label,
+    invoice_purse,
     invoice_type_label,
     is_funding,
     is_funding_subtotal,
     month_label,
+    purse_label,
+    refund_state_label,
     round_cents,
     subtotal_type_label,
+    vat_split,
 )
 from app.domain.invoice.export.labels import t
 from app.domain.invoice.export.models import InvoiceBundle, InvoiceExportContext
@@ -249,12 +255,30 @@ def _format_vat_rate(rate: Decimal, locale: str) -> str:
 def _vat_split(inv: Invoice) -> tuple[Decimal, Decimal]:
     """(Total HT, VAT) of an expense, as the app's print page splits it.
 
-    HT is the sum of the lines' HT, each rounded half-up to the cent like the line
-    TTCs the total is made of; VAT is the TTC minus HT, so the three rows add up to
-    the total shown and 0 % lines carry no VAT.
+    One rule with the export's HT / TVA columns (S3-BE-7): ``format.vat_split``.
     """
-    total_ht = sum((round_cents(item.total_ht) for item in inv.items), Decimal("0"))
-    return total_ht, round_cents(inv.total_amount) - total_ht
+    return vat_split(inv)
+
+
+def _purse_and_refund_lines(inv: Invoice, context: InvoiceExportContext) -> list[tuple[str, str]]:
+    """The "Quỹ: …" and "Tình trạng hoàn: …" lines of an expense's own page (S3-BE-7, PO Q2 way 1).
+
+    (label with its colon, value) pairs, in this order; a line only when its
+    XLSX cell is not empty: no purse, no "Quỹ" line; never tracked for a
+    refund, no "Tình trạng hoàn" line. The colon as the file writes it per
+    language: French "Caisse : …" (as "Période : …"), "Quỹ: …" and "Purse: …".
+    """
+    locale = context.locale
+    colon = " : " if locale == "fr" else ": "
+    purse = invoice_purse(inv, context.company_payment_method_ids, context.personal_payment_method_ids)
+    lines: list[tuple[str, str]] = []
+    purse_text = purse_label(purse, locale)
+    if purse_text:
+        lines.append((t(locale, "col_purse") + colon, purse_text))
+    refund_text = refund_state_label(inv, purse, locale)
+    if refund_text:
+        lines.append((t(locale, "col_refund_status") + colon, refund_text))
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -672,6 +696,21 @@ def _render_invoice_page(inv: Invoice, context: InvoiceExportContext, styles: di
     grand_table = Table(total_rows, colWidths=[usable_width - item_col_widths[-1], item_col_widths[-1]])
     grand_table.setStyle(TableStyle(grand_style_cmds))
     elements.append(grand_table)
+
+    # --- Purse and refund status (S3-BE-7, B9; PO Q2 way 1) ---
+    # The list on page 1 keeps its six columns; these two facts of the XLSX
+    # columns print here, under the totals, only when there is something to say.
+    fact_lines = _purse_and_refund_lines(inv, context)
+    if fact_lines:
+        elements.append(Spacer(1, 2 * mm))
+        fact_style = ParagraphStyle("facts", fontName="DejaVu", fontSize=9, leading=12, alignment=2)
+        for label, value in fact_lines:
+            elements.append(
+                Paragraph(
+                    f'<font color="#555555">{_xml_escape(label)}</font>{_xml_escape(value)}',
+                    fact_style,
+                )
+            )
 
     # --- Notes section (only if non-empty) ---
     if inv.notes:

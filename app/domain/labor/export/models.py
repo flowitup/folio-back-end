@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
 from app.application.labor.get_labor_summary import LaborSummaryResponse
@@ -51,6 +51,23 @@ class ExportContext:
 
 
 @dataclass(frozen=True)
+class WorkerMonthPay:
+    """The "Đã trả" and "Còn nợ" of one worker for one service month (S3-BE-7, B9).
+
+    Both come from ``GetOwedWorkersUseCase`` (S3-BE-1): ``paid`` = the labor payments
+    tagged with that worker and month, ``owed`` = max(0, earned − paid) of that month
+    alone. A month stands alone: an overpaid month owes 0 and is never netted against
+    another month, so the builders only add these figures up, they never derive them.
+    """
+
+    paid: Decimal
+    owed: Decimal
+
+
+NO_PAY = WorkerMonthPay(paid=Decimal("0"), owed=Decimal("0"))
+
+
+@dataclass(frozen=True)
 class MonthBucket:
     """All data for a single calendar month within an export range."""
 
@@ -64,3 +81,11 @@ class MonthBucket:
     # Per-day free-text descriptions for this month (separate from activity title).
     # Default empty list keeps existing callers backward-compatible.
     day_descriptions: List[LaborDayDescriptionDetail] = field(default_factory=list)
+    # "Đã trả" / "Còn nợ" per worker for this month, keyed by worker_id as in
+    # summary.rows (str). A worker missing here was neither paid nor owed anything
+    # for the month (NO_PAY). Default empty keeps older callers valid.
+    pay: Dict[str, WorkerMonthPay] = field(default_factory=dict)
+
+    def pay_of(self, worker_id: str) -> WorkerMonthPay:
+        """The worker's "Đã trả" / "Còn nợ" for this month (zeros when none)."""
+        return self.pay.get(str(worker_id), NO_PAY)

@@ -2,7 +2,7 @@
 
 import dataclasses
 from datetime import datetime
-from typing import Tuple
+from typing import Any, Tuple
 from uuid import UUID
 
 from flask import Response, jsonify, request
@@ -14,6 +14,7 @@ from app.api._helpers.validation_error import validation_error_response
 from app.api.v1._company_activity import notify_admins
 from app.api.openapi import openapi_doc
 from app.api.v1.invoices import invoice_bp
+from app.api.v1.invoices.bank_credit_fields import bank_credit_meta, enrich_bank_refunded_client_by_name
 from app.api.v1.invoices.schemas import (
     CreateInvoiceSchema,
     LaborPaymentsSummarySchema,
@@ -34,7 +35,7 @@ from app.application.invoice import (
     ListInvoicesRequest,
     UpdateInvoiceRequest,
 )
-from app.application.invoice.dtos import money
+from app.application.invoice.dtos import InvoiceResponse, money
 from app.application.invoice.get_labor_payments_summary_usecase import GetLaborPaymentsSummaryRequest
 from app.domain.companies.exceptions import ForbiddenCompanyError
 from app.domain.entities.invoice import InvoiceType
@@ -44,6 +45,7 @@ from app.domain.exceptions.invoice_exceptions import (
     InvalidInvoiceDataError,
     InvoiceNotFoundError,
     InvoiceNumberConflictError,
+    NotBankMoneyNotAllowedError,
     RefundExceedsSourceError,
     CashAdvanceNotAllowedError,
     ServiceMonthNotAllowedError,
@@ -372,6 +374,8 @@ def list_invoices(project_id: str):
         # released totals above and of company_spent_total; the FE adds it to the company
         # purse's spend and labels it "incl. X cash advance".
         company_cash_advanced_total = money(company_cash_advanced_raw)
+        # Bank credit, rule A (S3-BE-6): what counts against the credit, by kind.
+        bank_credit = bank_credit_meta(container.invoice_repository.sum_bank_credit(project_uuid))
     else:
         # Without project:view_budget the scan is skipped entirely — the caller
         # gets zeros, not a narrowed figure they could difference against spend.
@@ -379,6 +383,7 @@ def list_invoices(project_id: str):
         funds_released_company_total = 0.0
         funds_released_personal_total = 0.0
         company_cash_advanced_total = 0.0
+        bank_credit = bank_credit_meta(None)
 
     company_spent_raw, personal_spent_raw = container.invoice_repository.sum_spent_split(project_uuid)
     company_spent_total = money(company_spent_raw)
@@ -455,6 +460,9 @@ def list_invoices(project_id: str):
     for d, r in zip(invoice_dicts, results):
         d["paid_with_returns"] = applied_summaries.get(UUID(r.id), [])
 
+    # Who ticked "Ngân hàng đã hoàn cho khách" (one query for the page).
+    enrich_bank_refunded_client_by_name(invoice_dicts)
+
     if scope.restricted:
         return jsonify(_restricted_invoice_list(project_id, invoice_dicts))
     return jsonify(
@@ -467,6 +475,7 @@ def list_invoices(project_id: str):
             "funds_released_personal_total": funds_released_personal_total,
             "personal_spent_total": personal_spent_total,
             "company_cash_advanced_total": company_cash_advanced_total,
+            **bank_credit,
             "company_name": company_name,
             "restricted": False,
         }
@@ -496,6 +505,7 @@ def _restricted_invoice_list(project_id: str, invoice_dicts: list) -> dict:
         body["funds_released_company_total"] = money(company_raw)
         body["funds_released_personal_total"] = money(personal_raw)
         body["company_cash_advanced_total"] = money(cash_raw)
+        body.update(bank_credit_meta(get_container().invoice_repository.sum_bank_credit(UUID(project_id))))
     return body
 
 
@@ -510,6 +520,7 @@ def _empty_invoice_list() -> dict:
         "funds_released_personal_total": 0.0,
         "personal_spent_total": 0.0,
         "company_cash_advanced_total": 0.0,
+        **bank_credit_meta(None),
         "company_name": None,
     }
 
@@ -550,6 +561,29 @@ def get_labor_payments_summary(project_id: str):
         result = dataclasses.replace(result, months=months)
     schema = LaborPaymentsSummarySchema.model_validate(dataclasses.asdict(result))
     return jsonify(schema.model_dump())
+
+
+def _labor_payment_touches(kind: str, *invoices) -> list:
+    """Closed-month touches for labor payments (one per distinct service month)."""
+    from app.api.v1.labor.month_closure_audit import touch
+
+    out, seen = [], set()
+    for inv in invoices:
+        if inv is None or getattr(inv, "type", None) != InvoiceType.LABOR.value:
+            continue
+        month = getattr(inv, "service_month", None)
+        if not month or str(month)[:7] in seen:
+            continue
+        seen.add(str(month)[:7])
+        out.append(touch(month, kind, inv.id, getattr(inv, "worker_id", None), dated=False))
+    return out
+
+
+def _record_labor_payment(project_id: str, kind: str, *invoices) -> list:
+    """Record a labor payment write into closed months; returns those months."""
+    from app.api.v1.labor.month_closure_audit import record_closed_month_writes
+
+    return record_closed_month_writes(project_id, _labor_payment_touches(kind, *invoices))
 
 
 def _invoice_subject(invoice) -> str:
@@ -629,8 +663,11 @@ def create_invoice(project_id: str):
                 worker_id=data.worker_id,
                 highlight_color=data.highlight_color,
                 is_cash_advance=data.is_cash_advance,
+                not_bank_money=bool(data.not_bank_money),
             )
         )
+    except NotBankMoneyNotAllowedError as e:
+        return _error_response("not_bank_money_not_allowed", str(e), 400)
     except InvoiceNumberConflictError:
         return _error_response("Conflict", "Invoice number conflict, please retry", 409)
     except PaymentMethodNotFoundError:
@@ -669,7 +706,12 @@ def create_invoice(project_id: str):
     _enrich_applied_to_invoice_number(d, result.applied_to_invoice_id)
     _enrich_paid_with_returns(d, result.id)
     _enrich_has_bank_refund(d, result.id, result.type)
+    enrich_bank_refunded_client_by_name([d])
     notify_admins("invoice_created", _invoice_subject(result), project_id=project_id, **_invoice_activity(result))
+    closed = _record_labor_payment(project_id, "payment_created", result)
+    if closed:
+        d["month_closed"] = True
+        d["closed_months"] = closed
     return jsonify(d), 201
 
 
@@ -698,6 +740,11 @@ def get_invoice(project_id: str, invoice_id: str):
     if result.type == InvoiceType.RELEASED_FUNDS.value and not caller_sees_budget(project_id):
         return _error_response("NotFound", f"Invoice {invoice_id} not found", 404)
 
+    return jsonify(invoice_detail_body(project_id, result))
+
+
+def invoice_detail_body(project_id: str, result: InvoiceResponse) -> dict[str, Any]:
+    """One invoice as the detail route answers it (also the tick route's answer, S3-BE-6)."""
     project_uuid = UUID(project_id)
     company_pm_id_strs = {str(uid) for uid in _get_company_payment_method_ids(project_uuid)}
     personal_pm_id_strs = {str(uid) for uid in _get_personal_payment_method_ids(project_uuid)}
@@ -708,7 +755,8 @@ def get_invoice(project_id: str, invoice_id: str):
     _enrich_applied_to_invoice_number(d, result.applied_to_invoice_id)
     _enrich_paid_with_returns(d, result.id)
     _enrich_has_bank_refund(d, result.id, result.type)
-    return jsonify(d)
+    enrich_bank_refunded_client_by_name([d])
+    return d
 
 
 @invoice_bp.route("/projects/<project_id>/invoices/<invoice_id>", methods=["PUT"])
@@ -743,6 +791,7 @@ def update_invoice(project_id: str, invoice_id: str):
         "worker_id",
         "highlight_color",
         "is_cash_advance",
+        "not_bank_money",
     )
     update_kwargs = {k: v for k, v in provided_fields.items() if k not in sentinel_fields and v is not None}
     # type arrives as a validated string literal; the use case and domain entity
@@ -784,6 +833,10 @@ def update_invoice(project_id: str, invoice_id: str):
     worker_id_val = provided_fields["worker_id"] if "worker_id" in provided_fields else _UNSET
     highlight_color_val = provided_fields["highlight_color"] if "highlight_color" in provided_fields else _UNSET
     cash_advance_val = provided_fields["is_cash_advance"] if "is_cash_advance" in provided_fields else _UNSET
+    # "Không phải tiền NH" (S3-BE-10): absent or null = keep. Only a JSON false clears it.
+    not_bank_money_val = provided_fields.get("not_bank_money")
+    if not_bank_money_val is None:
+        not_bank_money_val = _UNSET
 
     company_id = _get_project_company_id(project_uuid) if pm_id is not _UNSET else None
 
@@ -798,11 +851,15 @@ def update_invoice(project_id: str, invoice_id: str):
         worker_id=worker_id_val,
         highlight_color=highlight_color_val,
         is_cash_advance=cash_advance_val,
+        not_bank_money=not_bank_money_val,
+        actor_id=UUID(get_jwt()["sub"]),
         **update_kwargs,
     )
 
     try:
         result = get_container().update_invoice_usecase.execute(update_req)
+    except NotBankMoneyNotAllowedError as e:
+        return _error_response("not_bank_money_not_allowed", str(e), 400)
     except AutoGeneratedInvoiceError as e:
         return _error_response("Forbidden", str(e), 403)
     except InvoiceNotFoundError:
@@ -841,7 +898,16 @@ def update_invoice(project_id: str, invoice_id: str):
     _enrich_applied_to_invoice_number(d, result.applied_to_invoice_id)
     _enrich_paid_with_returns(d, result.id)
     _enrich_has_bank_refund(d, result.id, result.type)
-    notify_admins("invoice_updated", _invoice_subject(result), project_id=project_id, **_invoice_activity(result))
+    enrich_bank_refunded_client_by_name([d])
+    # The one-tap "Không phải tiền NH" toggle (a body with only that key) writes no bell
+    # line, like the tick "Ngân hàng đã hoàn cho khách": nobody has to act on it (S3-BE-10).
+    if set(provided_fields) != {"not_bank_money"}:
+        notify_admins("invoice_updated", _invoice_subject(result), project_id=project_id, **_invoice_activity(result))
+    # Both the month it left and the month it landed in, when a payment moved.
+    closed = _record_labor_payment(project_id, "payment_updated", result, existing)
+    if closed:
+        d["month_closed"] = True
+        d["closed_months"] = closed
     return jsonify(d)
 
 
@@ -875,4 +941,5 @@ def delete_invoice(project_id: str, invoice_id: str):
         return _error_response("ValidationError", str(e), 400)
 
     notify_admins("invoice_deleted", _invoice_subject(existing), project_id=project_id, **_invoice_activity(existing))
+    _record_labor_payment(project_id, "payment_deleted", existing)
     return "", 204

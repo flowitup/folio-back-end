@@ -2,7 +2,7 @@
 
 Aggregates project spend, split by funding source:
 
-    labor_unpaid(project) = Σ over workers of max(0, accrued_w − paid_w)
+    labor_unpaid(project) = Σ over (worker, month) of max(0, accrued_wm − paid_wm)
     total(project)        = labor_paid + labor_unpaid
                             + Σ(invoice totals except released_funds and labor)
     invoiced(project)     = Σ(invoice totals except released_funds)
@@ -21,12 +21,17 @@ say *who paid* rather than adding cost, so they are excluded from ``total`` — 
 accrual and the payment would bill the same work twice. They still classify into
 by_credits/personal, because that money really did leave someone's account.
 
-What is owed is owed **per worker**: paying one worker twice over never settles another
-worker's days, so each worker's shortfall is floored at zero on its own and the shortfalls
-are summed. A labor invoice with no ``worker_id`` settles nobody's accrual — there is no
-worker to credit it to — so it raises ``labor_paid`` and ``total`` without reducing what
-anyone is owed. ``labor_unpaid`` therefore no longer equals ``labor_accrued − labor_paid``;
-that difference is exactly the money paid out beyond, or beside, what was logged.
+What is owed is owed **per worker and per month** (the owner's wages rule: each month stands
+alone). Paying one worker twice over never settles another worker's days, and a month paid
+too much never settles another month of the same worker, so each (worker, month) shortfall
+is floored at zero on its own and the shortfalls are summed. Attendance belongs to the
+calendar month of its date; a payment belongs to its ``service_month``. A labor invoice with
+no ``worker_id``, or with a worker but no ``service_month``, settles nothing — there is no
+month of anyone's to credit it to (the web labor page lists it to be given a month; the
+mobile wages card counts it as paid without settling a month) — so it raises
+``labor_paid`` and ``total`` without reducing what anyone is owed. ``labor_unpaid``
+therefore no longer equals ``labor_accrued − labor_paid``; that difference is exactly the
+money paid out beyond, or beside, what was logged.
 
 Invariant: ``by_credits + personal + unassigned + labor_unpaid == total``.
 
@@ -79,6 +84,9 @@ from app.infrastructure.database.models.project import ProjectModel
 from app.infrastructure.database.models.worker import WorkerModel
 from app.infrastructure.database.models.worker_rate_change import WorkerRateChangeModel
 
+# A worker's month: (worker id, (year, month)).
+_WorkerMonth = tuple[UUID, tuple[int, int]]
+
 
 class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
     """Batch-reads labor + invoice totals for a list of project UUIDs."""
@@ -92,11 +100,12 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
             return {}
 
         zero = Decimal("0")
-        # Labor is reconciled per worker, so both sides are kept keyed by worker id.
-        # Labor invoices with no worker attached settle nobody and live in their own bucket.
-        accrued_by_worker: dict[UUID, dict[UUID, Decimal]] = {pid: {} for pid in project_ids}
-        paid_by_worker: dict[UUID, dict[UUID, Decimal]] = {pid: {} for pid in project_ids}
-        labor_paid_unattributed: dict[UUID, Decimal] = {pid: zero for pid in project_ids}
+        # Labor is reconciled per worker and per month (each month's wages stand alone), so
+        # both sides are keyed by (worker id, (year, month)). Labor invoices that name no
+        # worker or no service month settle no month and live in their own bucket.
+        accrued_by_month: dict[UUID, dict[_WorkerMonth, Decimal]] = {pid: {} for pid in project_ids}
+        paid_by_month: dict[UUID, dict[_WorkerMonth, Decimal]] = {pid: {} for pid in project_ids}
+        labor_paid_settling_no_month: dict[UUID, Decimal] = {pid: zero for pid in project_ids}
         non_labor_invoices: dict[UUID, Decimal] = {pid: zero for pid in project_ids}
         credits: dict[UUID, Decimal] = {pid: zero for pid in project_ids}
         personal: dict[UUID, Decimal] = {pid: zero for pid in project_ids}
@@ -116,7 +125,7 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
         )
         # The rate in force on the entry's own date: the rate-change row with the greatest
         # effective_date <= that date, else the worker's base rate. Correlated scalar
-        # subqueries are excluded from GROUP BY, so grouping stays on project_id.
+        # subqueries are excluded from GROUP BY, so grouping stays on project, worker and month.
         # Mirrors get_summary in sqlalchemy_labor_entry.py — the two must agree or a
         # back-dated raise moves salaries without moving project spend.
         eff_rate = func.coalesce(
@@ -140,23 +149,28 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
             else_=shift_cost,
         )
 
+        # Attendance belongs to the calendar month of its date, as in the labor summary.
+        year_expr = func.extract("year", LaborEntryModel.date)
+        month_expr = func.extract("month", LaborEntryModel.date)
         labor_rows = (
             self._session.query(
                 WorkerModel.project_id.label("project_id"),
                 WorkerModel.id.label("worker_id"),
+                year_expr.label("year"),
+                month_expr.label("month"),
                 func.sum(effective_cost).label("labor_cost"),
             )
             .join(LaborEntryModel, LaborEntryModel.worker_id == WorkerModel.id)
             .filter(WorkerModel.project_id.in_(project_ids), LaborEntryModel.status == "validated")
-            .group_by(WorkerModel.project_id, WorkerModel.id)
+            .group_by(WorkerModel.project_id, WorkerModel.id, year_expr, month_expr)
             .all()
         )
 
         for row in labor_rows:
-            pid = row.project_id
             cost = Decimal(str(row.labor_cost)) if row.labor_cost is not None else zero
-            by_worker = accrued_by_worker.setdefault(pid, {})
-            by_worker[row.worker_id] = by_worker.get(row.worker_id, zero) + cost
+            by_month = accrued_by_month.setdefault(row.project_id, {})
+            key = (row.worker_id, (int(row.year), int(row.month)))
+            by_month[key] = by_month.get(key, zero) + cost
 
         # ------------------------------------------------------------------
         # Query 1b: banked supplement hours per (worker, calendar month), paid as
@@ -164,8 +178,6 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
         # over between months; rate in force on the month's last day), so a
         # project's labor_accrued equals the labor summary's total_cost.
         # ------------------------------------------------------------------
-        year_expr = func.extract("year", LaborEntryModel.date)
-        month_expr = func.extract("month", LaborEntryModel.date)
         banked_rows = (
             self._session.query(
                 WorkerModel.project_id.label("project_id"),
@@ -183,10 +195,10 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
         )
         bonus_rates = bonus_rates_by_worker_month(self._session, banked_rows)
         for row in banked_rows:
-            rate = bonus_rates[(row.worker_id, (int(row.year), int(row.month)))]
-            bonus = bonus_for_banked_hours(int(row.banked_hours), rate).cost
-            by_worker = accrued_by_worker.setdefault(row.project_id, {})
-            by_worker[row.worker_id] = by_worker.get(row.worker_id, zero) + bonus
+            key = (row.worker_id, (int(row.year), int(row.month)))
+            bonus = bonus_for_banked_hours(int(row.banked_hours), bonus_rates[key]).cost
+            by_month = accrued_by_month.setdefault(row.project_id, {})
+            by_month[key] = by_month.get(key, zero) + bonus
 
         # ------------------------------------------------------------------
         # Query 2 + 3: resolve each project's company, then that company's
@@ -216,6 +228,7 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
                 InvoiceModel.refundable_status,
                 InvoiceModel.refunded_by,
                 InvoiceModel.worker_id,
+                InvoiceModel.service_month,
             )
             .filter(
                 InvoiceModel.project_id.in_(project_ids),
@@ -231,13 +244,14 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
             if row.type == "labor":
                 # A settlement of accrued labor, not new cost: it decides who funded the
                 # work. Adding it to `total` on top of the accrual would double-bill it.
-                # Only a worker-tagged payment settles that worker's days; an untagged one
-                # is money out with nobody's accrual to cancel.
-                if row.worker_id is None:
-                    labor_paid_unattributed[pid] = labor_paid_unattributed.get(pid, zero) + amount
+                # Only a payment naming the worker and the service month settles that
+                # worker's month; any other is money out with no month's accrual to cancel.
+                if row.worker_id is None or row.service_month is None:
+                    labor_paid_settling_no_month[pid] = labor_paid_settling_no_month.get(pid, zero) + amount
                 else:
-                    by_worker = paid_by_worker.setdefault(pid, {})
-                    by_worker[row.worker_id] = by_worker.get(row.worker_id, zero) + amount
+                    by_month = paid_by_month.setdefault(pid, {})
+                    key = (row.worker_id, (row.service_month.year, row.service_month.month))
+                    by_month[key] = by_month.get(key, zero) + amount
             else:
                 non_labor_invoices[pid] = non_labor_invoices.get(pid, zero) + amount
 
@@ -264,22 +278,23 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
 
         result: dict[UUID, ProjectSpent] = {}
         for pid in project_ids:
-            accrued_w = accrued_by_worker.get(pid, {})
-            paid_w = paid_by_worker.get(pid, {})
-            accrued = sum(accrued_w.values(), zero)
-            paid = sum(paid_w.values(), zero) + labor_paid_unattributed.get(pid, zero)
-            # Per worker, and only then summed: overpaying one worker must not cancel what
-            # another is still owed, and no worker's shortfall may go negative.
+            accrued_m = accrued_by_month.get(pid, {})
+            paid_m = paid_by_month.get(pid, {})
+            accrued = sum(accrued_m.values(), zero)
+            paid = sum(paid_m.values(), zero) + labor_paid_settling_no_month.get(pid, zero)
+            # Per worker and per month, and only then summed: overpaying one worker must not
+            # cancel what another is still owed, a month paid too much must not cancel another
+            # month of the same worker, and no shortfall may go negative.
             unpaid = sum(
-                (max(cost - paid_w.get(worker_id, zero), zero) for worker_id, cost in accrued_w.items()),
+                (max(cost - paid_m.get(key, zero), zero) for key, cost in accrued_m.items()),
                 zero,
             )
             # Labor costs what was paid out plus what is still owed. Where a worker was
-            # paid more than they logged — wages paid without the attendance recorded, or a
-            # payment tagged to nobody — the extra really did leave someone's account, so it
-            # counts as spend rather than vanishing. This is also what keeps
-            # `by_credits + personal + unassigned + labor_unpaid == total` true: by_credits + personal
-            # already contains every labor invoice.
+            # paid more than they logged in a month — wages paid without the attendance
+            # recorded, or a payment tagged to no worker or no month — the extra really did
+            # leave someone's account, so it counts as spend rather than vanishing. This is
+            # also what keeps `by_credits + personal + unassigned + labor_unpaid == total`
+            # true: by_credits + personal already contains every labor invoice.
             result[pid] = ProjectSpent(
                 total=paid + unpaid + non_labor_invoices.get(pid, zero),
                 invoiced=paid + non_labor_invoices.get(pid, zero),

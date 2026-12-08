@@ -12,6 +12,7 @@ from app.application.billing._helpers import (
     _effective_prefix_from_company,
     _items_from_inputs,
     _snapshot_issuer_from_company,
+    _stamp_new_document,
 )
 from app.application.billing.dtos import BillingDocumentResponse, CreateBillingDocumentInput
 from app.application.billing.ports import (
@@ -135,6 +136,7 @@ class CreateBillingDocumentUseCase:
             payment_terms=payment_terms,
         )
 
+        doc = _stamp_new_document(doc, company, self._project_repo)
         saved = self._doc_repo.save(doc)
         db_session.commit()
         return BillingDocumentResponse.from_entity(saved)

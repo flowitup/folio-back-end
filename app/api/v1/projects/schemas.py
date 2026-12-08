@@ -77,9 +77,10 @@ class ProjectResponse(BaseModel):
     spent_unassigned: float = 0
     # Labor accrued from attendance entries, settled by labor-type invoices.
     # labor_unpaid is owed to workers — not spent by anyone yet, so it sits outside
-    # both spent_by_credits and spent_personal. It reconciles per worker (the sum of
-    # each worker's own shortfall, floored at zero, with worker-less labor invoices
-    # settling nobody), so it is not labor_accrued - labor_paid.
+    # both spent_by_credits and spent_personal. It reconciles per worker and per month
+    # (the sum of each worker's shortfall in each month, floored at zero, with labor
+    # invoices that name no worker or no service month settling no month), so it is not
+    # labor_accrued - labor_paid.
     labor_accrued: float = 0
     labor_paid: float = 0
     labor_unpaid: float = 0
@@ -105,10 +106,10 @@ class ErrorResponse(BaseModel):
 
 
 class ProjectUserResponse(BaseModel):
-    """User associated with a project."""
+    """User associated with a project. ``email`` is null for a worker of the site, except their own (D1)."""
 
     id: str
-    email: str
+    email: Optional[str] = None
 
 
 class ProjectUsersListResponse(BaseModel):

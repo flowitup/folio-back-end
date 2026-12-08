@@ -35,6 +35,10 @@ class InvoiceExportContext:
     type_filter: Optional[InvoiceType] = field(default=None)
     # Language of the labels: "en" (default), "fr" or "vi".
     locale: str = "en"
+    # Payment-method ids of the company purse and of the personal purse, for the "Quỹ"
+    # column (S3-BE-7, B9). Empty sets: every expense reads "no purse" unless refunded.
+    company_payment_method_ids: frozenset = field(default_factory=frozenset)
+    personal_payment_method_ids: frozenset = field(default_factory=frozenset)
 
 
 @dataclass(frozen=True)
