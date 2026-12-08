@@ -1,7 +1,7 @@
 """D1, scope A: the owner's card asks the team to try chat and task assignment before the push.
 
 "Thợ chỉ nhận tên và vai trò; admin và quản lý thấy như cũ. Team thử chat và giao việc trước khi
-đẩy." Here, on the fully wired test app (chat on, tasks), the member account is linked
+đẩy." Here, on the fully wired test app (chat on, tasks, analyses), the member account is linked
 to a worker row of the site, so it is a worker of the site; the company admin is not. Both:
 
   - chat: list the channels, post in the site channel, read the other's message (names only, as
@@ -10,14 +10,19 @@ to a worker row of the site, so it is a worker of the site; the company admin is
     task, read it back, unassign it;
   - the worker never receives another person's e-mail address or phone in those answers;
     the admin still reads every contact.
+
+And the one extra route of the audit: an analysis' ``uploader_name`` falls back to the uploader's
+e-mail or phone when the account has no name; a worker of the site gets the name only.
 """
 
 from __future__ import annotations
 
+import io
 import uuid
 from datetime import datetime, timezone
 
 import pytest
+from werkzeug.datastructures import MultiDict
 
 WORKER_PHONE = "+33600000071"
 ADMIN_PHONE = "+33600000072"
@@ -241,3 +246,66 @@ def test_a_worker_assigns_a_task_to_a_colleague_picked_by_name_and_unassigns_it(
     assert unassigned.status_code == 200, unassigned.get_data(as_text=True)
     assert unassigned.get_json()["assignee_id"] is None
     _assert_no_other_contact(site, site._test_member_user_id, members_resp, created, unassigned)
+
+
+# ---------------------------------------------------------------------------
+# The extra route of the audit: an analysis names its uploader.
+# ---------------------------------------------------------------------------
+
+
+def _upload_analysis(client, project_id: str, token: str) -> str:
+    data = MultiDict()
+    data.add("file", (io.BytesIO(b"<html><body>Report</body></html>"), "report.html", "text/html"))
+    data.add("title", "Báo cáo tuần")
+    resp = client.post(
+        f"/api/v1/projects/{project_id}/analyses", data=data, content_type="multipart/form-data", headers=_auth(token)
+    )
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    return resp.get_json()["id"]
+
+
+def test_a_worker_reads_an_uploader_by_name_only(inv_client, site, worker_token, boss_token, colleague_token):
+    """The admin has no display name: others read the e-mail as before, a worker of the site reads null."""
+    pid = site._test_project_id
+    analysis_id = _upload_analysis(inv_client, pid, boss_token)
+    try:
+        for token, expected in (
+            (boss_token, site._test_admin_email),
+            (colleague_token, site._test_admin_email),
+            (worker_token, None),
+        ):
+            listed = inv_client.get(f"/api/v1/projects/{pid}/analyses", headers=_auth(token))
+            assert listed.status_code == 200, listed.get_data(as_text=True)
+            assert [a["uploader_name"] for a in listed.get_json()["items"]] == [expected]
+            one = inv_client.get(f"/api/v1/projects/{pid}/analyses/{analysis_id}", headers=_auth(token))
+            assert one.status_code == 200
+            assert one.get_json()["uploader_name"] == expected
+            if expected is None:
+                _assert_no_other_contact(site, site._test_member_user_id, listed, one)
+    finally:
+        from app import db
+
+        with site.app_context():
+            db.session.execute(db.text("DELETE FROM project_analysis_tags"))
+            db.session.execute(db.text("DELETE FROM project_analyses"))
+            db.session.commit()
+
+
+def test_a_named_uploader_keeps_the_name_for_a_worker(inv_client, site, worker_token, boss_token):
+    from app import db
+    from app.infrastructure.database.models import UserModel
+
+    pid = site._test_project_id
+    with site.app_context():
+        db.session.get(UserModel, uuid.UUID(site._test_admin_user_id)).display_name = "Chị Chủ"
+        db.session.commit()
+    try:
+        _upload_analysis(inv_client, pid, boss_token)
+        listed = inv_client.get(f"/api/v1/projects/{pid}/analyses", headers=_auth(worker_token)).get_json()["items"]
+        assert [a["uploader_name"] for a in listed] == ["Chị Chủ"]
+    finally:
+        with site.app_context():
+            db.session.get(UserModel, uuid.UUID(site._test_admin_user_id)).display_name = None
+            db.session.execute(db.text("DELETE FROM project_analysis_tags"))
+            db.session.execute(db.text("DELETE FROM project_analyses"))
+            db.session.commit()
