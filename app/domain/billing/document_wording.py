@@ -25,6 +25,19 @@ def intro_sentence(kind: BillingDocumentKind, has_object: bool = True) -> str:
     return f"Veuillez trouver ci-après {subject} à la mission citée en objet."
 
 
+def objet_from_site(name: Optional[str], address: Optional[str]) -> Optional[str]:
+    """The "Objet" a NEW document copies from its site when it is created (po.md §3.5).
+
+    The site's address on one line ("12 rue …, 94400 Vitry-sur-Seine"), without the
+    internal site name; a site without an address gives its name, as today (the letter
+    refers to "la mission citée en objet"); nothing at all gives None (no Objet line).
+    """
+    one_line = ", ".join(line.strip() for line in (address or "").splitlines() if line.strip())
+    if one_line:
+        return one_line
+    return (name or "").strip() or None
+
+
 # Late-payment mention printed on factures (same wording on the PDF and the XLSX).
 LATE_PAYMENT_NOTE = (
     "Indemnité forfaitaire de retard de paiement : 40 € "

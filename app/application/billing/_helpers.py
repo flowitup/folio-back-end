@@ -12,6 +12,8 @@ from typing import Any, Optional
 from uuid import UUID, uuid4
 
 from app.domain.billing.document import BillingDocument
+from app.domain.billing.document_wording import objet_from_site
+from app.domain.billing.legal_mentions import snapshot_legal_mentions
 from app.domain.billing.enums import BillingDocumentKind, BillingDocumentStatus
 from app.domain.billing.exceptions import DevisLockedByFactureError, ForbiddenBillingDocumentError
 from app.domain.billing.template import BillingDocumentTemplate
@@ -174,6 +176,32 @@ def _snapshot_issuer_from_company(company: Company) -> dict:
         "issuer_bic": company.bic,
         "issuer_logo_url": company.logo_url,
     }
+
+
+def _objet_text(project_repo, project_id: Optional[UUID]) -> Optional[str]:
+    """The "Objet" a new document copies from its site (po.md §3.5): the site's address on
+    one line, else its name; None without a site (or without a project_repo, in tests)."""
+    if project_id is None or project_repo is None:
+        return None
+    project = project_repo.find_by_id(project_id)
+    if project is None:
+        return None
+    return objet_from_site(getattr(project, "name", None), getattr(project, "address", None))
+
+
+def _stamp_new_document(doc: BillingDocument, company: Company, project_repo) -> BillingDocument:
+    """S3-BE-3 (plan §4.3): what a NEW document prints, copied once, when it is created.
+
+    Called by all five creation paths (create, clone, convert to facture, import, from a
+    template), next to the issuer copy. The company's legal lines are copied as they are
+    now ({} when none is filled), and "Objet" from the document's site. A later change of
+    the company profile or of the site's address never changes this document, draft or not;
+    a document created before S3-BE-3 has neither copy and prints as before.
+    """
+    return doc.with_updates(
+        issuer_legal_mentions=snapshot_legal_mentions(company.legal_mentions),
+        objet_text=_objet_text(project_repo, doc.project_id),
+    )
 
 
 def _effective_prefix_from_company(company: Company) -> Optional[str]:

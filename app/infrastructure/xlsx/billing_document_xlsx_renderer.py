@@ -49,6 +49,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from app.domain.billing.sections import section_headings
 from app.domain.billing.document import BillingDocument
 from app.domain.billing.document_wording import LATE_PAYMENT_NOTE, format_iban, intro_sentence, place_of_issue
+from app.domain.billing.legal_mentions import printed_lines, replaces_late_payment_note
 from app.domain.billing.enums import BillingDocumentKind
 from app.domain.entities.project import Project
 from app.domain.labor.export.format import format_decimal_fr, format_eur_fr
@@ -234,13 +235,24 @@ class OpenpyxlBillingDocumentXlsxRenderer:
         address = project.address if project is not None and project.address else ""
         project_addr = ", ".join(ln.strip() for ln in address.splitlines() if ln.strip())
         objet_row = 12 + top
-        if project_title:
-            ws.cell(row=objet_row, column=2, value="Objet/Opération").font = _font(11, bold=True)
-            _text_cell(ws, objet_row + 1, 3, project_title).font = _font(11)
-            ws.merge_cells(start_row=objet_row + 1, start_column=3, end_row=objet_row + 1, end_column=8)
-            if project_addr and project_addr != project_title:
-                _text_cell(ws, objet_row + 2, 3, project_addr).font = _font(11)
-                ws.merge_cells(start_row=objet_row + 2, start_column=3, end_row=objet_row + 2, end_column=8)
+        if doc.prints_creation_snapshot:
+            # S3-BE-3: a document created since then prints the "Objet" it copied when it
+            # was created (its site's address, on one line), as the PDF does.
+            objet_text = (doc.objet_text or "").strip()
+            if objet_text:
+                ws.cell(row=objet_row, column=2, value="Objet/Opération").font = _font(11, bold=True)
+                _text_cell(ws, objet_row + 1, 3, objet_text).font = _font(11)
+                ws.merge_cells(start_row=objet_row + 1, start_column=3, end_row=objet_row + 1, end_column=8)
+            has_object = bool(objet_text)
+        else:
+            if project_title:
+                ws.cell(row=objet_row, column=2, value="Objet/Opération").font = _font(11, bold=True)
+                _text_cell(ws, objet_row + 1, 3, project_title).font = _font(11)
+                ws.merge_cells(start_row=objet_row + 1, start_column=3, end_row=objet_row + 1, end_column=8)
+                if project_addr and project_addr != project_title:
+                    _text_cell(ws, objet_row + 2, 3, project_addr).font = _font(11)
+                    ws.merge_cells(start_row=objet_row + 2, start_column=3, end_row=objet_row + 2, end_column=8)
+            has_object = bool(project_title)
 
         # ---- 5. Issue date (row 17 B) + validity / due date / terms -------
         # Format: "<City>, DD/MM/YYYY" — the city is read from the free-text address.
@@ -267,7 +279,7 @@ class OpenpyxlBillingDocumentXlsxRenderer:
         # ---- 6. Greeting (rows 19-21) --------------------------------------
         greeting_row = max(19 + top, date_row + len(meta_lines) + 2, recipient_last_row + 2)
         ws.cell(row=greeting_row, column=2, value="Madame, Monsieur,").font = _font(11)
-        ws.cell(row=greeting_row + 1, column=3, value=intro_sentence(doc.kind, bool(project_title))).font = _font(11)
+        ws.cell(row=greeting_row + 1, column=3, value=intro_sentence(doc.kind, has_object)).font = _font(11)
         ws.cell(row=greeting_row + 1, column=3).alignment = _align(wrap=True)
         ws.merge_cells(start_row=greeting_row + 1, start_column=3, end_row=greeting_row + 1, end_column=12)
         ws.cell(
@@ -458,8 +470,19 @@ class OpenpyxlBillingDocumentXlsxRenderer:
         else:
             footer_anchor = closing_row + 2
 
+        # ---- 13b. The company's legal lines, copied at creation (S3-BE-3) ---
+        # One small-font row each (merged A..L), in the registry's order, as on the PDF.
+        for line in printed_lines(doc.issuer_legal_mentions, doc.kind):
+            ws.cell(row=footer_anchor, column=1, value=line).font = _font(7)
+            ws.cell(row=footer_anchor, column=1).alignment = _align("left", "top", wrap=True)
+            ws.merge_cells(start_row=footer_anchor, start_column=1, end_row=footer_anchor, end_column=12)
+            footer_anchor += 1
+
         # ---- 14. Late-payment legal note (factures only) ------------------
-        if doc.kind == BillingDocumentKind.FACTURE:
+        # The company's own late-payment line, when a new facture carries one, replaces it.
+        if doc.kind == BillingDocumentKind.FACTURE and not replaces_late_payment_note(
+            doc.issuer_legal_mentions, doc.kind
+        ):
             note = LATE_PAYMENT_NOTE  # same wording as the PDF
             ws.cell(row=footer_anchor, column=1, value=note).font = _font(7)
             ws.cell(row=footer_anchor, column=1).alignment = _align("left", "top", wrap=True)

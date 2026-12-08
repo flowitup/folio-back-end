@@ -67,6 +67,7 @@ from app.domain.billing.document import BillingDocument
 from app.domain.billing.document_wording import LATE_PAYMENT_NOTE, format_iban, intro_sentence
 from app.domain.billing.enums import BillingDocumentKind
 from app.domain.billing.exceptions import BillingDocumentRenderError
+from app.domain.billing.legal_mentions import printed_lines, replaces_late_payment_note
 from app.domain.entities.project import Project
 from app.domain.labor.export.format import format_decimal_fr, format_eur_fr, format_unit_price_eur_fr
 
@@ -701,9 +702,16 @@ def _project_label(project: Optional[Project]) -> Optional[str]:
     return " — ".join(dict.fromkeys(parts)) or None
 
 
-def _build_object_line(project: Optional[Project], styles: dict) -> list:
-    """'Objet : <project>' above the greeting — the 'mission citée en objet' it refers to."""
-    label = _project_label(project)
+def _object_label(doc: BillingDocument, project: Optional[Project]) -> Optional[str]:
+    """What follows "Objet :". A document created since S3-BE-3 prints the copy it took when
+    it was created (its site's address); an older one reads its site live, as before."""
+    if doc.prints_creation_snapshot:
+        return (doc.objet_text or "").strip() or None
+    return _project_label(project)
+
+
+def _build_object_line(label: Optional[str], styles: dict) -> list:
+    """'Objet : <label>' above the greeting — the 'mission citée en objet' it refers to."""
     if not label:
         return []
     return [Paragraph(f"<b>Objet\u00a0:</b> {_pdf_text(label)}", styles["body"]), Spacer(1, 3 * mm)]
@@ -996,6 +1004,14 @@ def _build_legal_footer_note(styles: dict) -> list:
     return [Paragraph(_xml_escape(LATE_PAYMENT_NOTE), styles["body_grey"])]
 
 
+def _build_legal_lines(doc: BillingDocument, styles: dict) -> list:
+    """The company's legal lines this document copied when it was created (S3-BE-3), one
+    paragraph each, in the registry's order; [] for an older document or when none is filled."""
+    return [
+        Paragraph(_pdf_text(line), styles["body_grey"]) for line in printed_lines(doc.issuer_legal_mentions, doc.kind)
+    ]
+
+
 def _build_greeting_block(doc: BillingDocument, styles: dict, has_object: bool = True) -> list:
     """Render the standard French opening: 'Madame, Monsieur,' + 2 short paragraphs.
 
@@ -1114,8 +1130,9 @@ class ReportLabBillingDocumentPdfRenderer:
         story.append(Spacer(1, 5 * mm))
 
         # 3b. "Objet : <project>" + greeting block — "Madame, Monsieur," + 2 short paragraphs
-        story.extend(_build_object_line(project, s))
-        story.extend(_build_greeting_block(doc, s, has_object=_project_label(project) is not None))
+        object_label = _object_label(doc, project)
+        story.extend(_build_object_line(object_label, s))
+        story.extend(_build_greeting_block(doc, s, has_object=object_label is not None))
         story.append(Spacer(1, 4 * mm))
 
         # 4. Items table
@@ -1154,8 +1171,17 @@ class ReportLabBillingDocumentPdfRenderer:
         if bank_block:
             story.extend(bank_block)
 
-        # 10. Late-payment legal note (factures only — devis don't trigger this)
-        if doc.kind == BillingDocumentKind.FACTURE:
+        # 9b. The company's legal lines, copied when the document was created (S3-BE-3)
+        legal_lines = _build_legal_lines(doc, s)
+        if legal_lines:
+            story.append(Spacer(1, 3 * mm))
+            story.extend(legal_lines)
+
+        # 10. Late-payment legal note (factures only — devis don't trigger this). The
+        # company's own late-payment line, when a new facture carries one, replaces it.
+        if doc.kind == BillingDocumentKind.FACTURE and not replaces_late_payment_note(
+            doc.issuer_legal_mentions, doc.kind
+        ):
             story.append(Spacer(1, 3 * mm))
             story.extend(_build_legal_footer_note(s))
 

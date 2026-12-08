@@ -91,6 +91,10 @@ class BillingDocumentModel(Base):
     issuer_iban = Column(String(64), nullable=True)
     issuer_bic = Column(String(32), nullable=True)
     issuer_logo_url = Column(Text, nullable=True)
+    # S3-BE-3 (plan §4.3): the legal lines and the "Objet" a NEW document prints, copied
+    # when it is created. Both NULL = a document created before: it prints as before.
+    issuer_legal_mentions = Column(JSON, nullable=True)
+    objet_text = Column(Text, nullable=True)
 
     # Company reference — populated at document create time.
     # NULL for legacy documents created before the companies module migration.

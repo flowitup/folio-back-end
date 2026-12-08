@@ -1,0 +1,451 @@
+"""S3-BE-3 (plan.md §4.3, po.md §3, owner card 3 = A): legal lines and "Objet" on NEW documents.
+
+- The company profile carries ``legal_mentions`` (registry keys + up to five free lines);
+  GET also sends ``legal_mentions_schema`` so the web form is drawn from the registry.
+- Each of the five creation paths (create, clone, convert to facture, import, from a
+  template) copies the company's lines and the site's address ("Objet") onto the document.
+- A document that existed before (both copies NULL) prints exactly as before, whatever the
+  company fills in later; numbers and counters are untouched.
+"""
+
+from __future__ import annotations
+
+from io import BytesIO
+from uuid import UUID
+
+import pytest
+from openpyxl import load_workbook
+from pypdf import PdfReader
+
+from app.domain.billing.document_wording import LATE_PAYMENT_NOTE
+
+ADDRESS = "12 rue de la Paix\n94400 Vitry-sur-Seine"
+ADDRESS_ONE_LINE = "12 rue de la Paix, 94400 Vitry-sur-Seine"
+BUILT_IN_NOTE_START = "Indemnité forfaitaire de retard de paiement : 40 €"
+
+FILLED = {
+    "forme_juridique_capital": "SARL au capital de 10 000 €",
+    "immatriculation": "RCS Créteil 900 123 456",
+    "decennale_assureur": "Assureur Démo Mutuelle",
+    "decennale_coordonnees": "1 place de l'Assurance, 75008 Paris",
+    "decennale_couverture": "France métropolitaine",
+    "decennale_contrat": "DEC-2026-0042",
+    "penalites_retard": "trois fois le taux d'intérêt légal",
+    "indemnite_recouvrement": "40 € (art. L441-10 du Code de commerce)",
+    "escompte": "aucun escompte pour paiement anticipé",
+}
+DEVIS_LINES = [
+    "SARL au capital de 10 000 €",
+    "RCS Créteil 900 123 456",
+    "Assurance décennale : Assureur Démo Mutuelle",
+    "Coordonnées de l'assureur ou du garant : 1 place de l'Assurance, 75008 Paris",
+    "Couverture géographique de l'assurance décennale : France métropolitaine",
+    "N° de contrat d'assurance décennale : DEC-2026-0042",
+]
+FACTURE_ONLY_LINES = [
+    "Pénalités de retard : trois fois le taux d'intérêt légal",
+    "Indemnité forfaitaire pour frais de recouvrement : 40 € (art. L441-10 du Code de commerce)",
+    "Escompte pour paiement anticipé : aucun escompte pour paiement anticipé",
+]
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(scope="module")
+def sites(invitation_app):
+    """Three sites of the test company the admin owns: with an address, without, and a second one."""
+    from app import db
+    from app.infrastructure.database.models import ProjectModel
+
+    admin_id = UUID(invitation_app._test_admin_user_id)
+    company_id = UUID(invitation_app._test_company_id)
+    with invitation_app.app_context():
+        with_address = ProjectModel(name="Chantier Vitry", owner_id=admin_id, company_id=company_id)
+        with_address.address = ADDRESS
+        no_address = ProjectModel(name="Chantier sans adresse", owner_id=admin_id, company_id=company_id)
+        other = ProjectModel(name="Chantier Ivry", owner_id=admin_id, company_id=company_id)
+        other.address = "3 quai Marcel Boyer, 94200 Ivry-sur-Seine"
+        db.session.add_all([with_address, no_address, other])
+        db.session.commit()
+        return {"address": str(with_address.id), "no_address": str(no_address.id), "other": str(other.id)}
+
+
+def _company_url(invitation_app) -> str:
+    return f"/api/v1/companies/{invitation_app._test_company_id}"
+
+
+def _set_mentions(inv_client, token, invitation_app, mentions):
+    resp = inv_client.put(_company_url(invitation_app), json={"legal_mentions": mentions}, headers=_auth(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return resp.get_json()
+
+
+def _create(inv_client, token, invitation_app, kind="devis", project_id=None, **extra):
+    body = {
+        "kind": kind,
+        "recipient_name": "SCI Les Tilleuls",
+        "company_id": invitation_app._test_company_id,
+        "items": [{"description": "Carrelage", "quantity": "2", "unit_price": "150", "vat_rate": "10"}],
+        **extra,
+    }
+    if project_id is not None:
+        body["project_id"] = project_id
+    resp = inv_client.post("/api/v1/billing-documents", json=body, headers=_auth(token))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    return resp.get_json()
+
+
+def _pdf_lines(inv_client, token, doc_id) -> list[str]:
+    resp = inv_client.get(f"/api/v1/billing-documents/{doc_id}/pdf", headers=_auth(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    reader = PdfReader(BytesIO(resp.data))
+    text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    return [line.strip() for line in text.replace(" ", " ").replace(" ", " ").splitlines()]
+
+
+def _xlsx_values(inv_client, token, doc_id) -> list[str]:
+    resp = inv_client.get(f"/api/v1/billing-documents/{doc_id}/xlsx", headers=_auth(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    book = load_workbook(BytesIO(resp.data))
+    return [str(c.value) for ws in book.worksheets for row in ws.iter_rows() for c in row if c.value is not None]
+
+
+def _make_old(invitation_app, doc_id):
+    """What every document that exists at release looks like: both copies NULL."""
+    from app import db
+    from app.infrastructure.database.models.billing_document import BillingDocumentModel
+
+    with invitation_app.app_context():
+        row = db.session.get(BillingDocumentModel, UUID(doc_id))
+        row.issuer_legal_mentions = None
+        row.objet_text = None
+        db.session.commit()
+
+
+def _accept(inv_client, token, doc_id):
+    for status in ("sent", "accepted"):
+        resp = inv_client.patch(
+            f"/api/v1/billing-documents/{doc_id}/status", json={"new_status": status}, headers=_auth(token)
+        )
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+
+
+# ---------------------------------------------------------------------------
+# Company profile
+# ---------------------------------------------------------------------------
+
+
+def test_get_company_sends_the_lines_and_the_schema(inv_client, admin_token, invitation_app):
+    _set_mentions(inv_client, admin_token, invitation_app, {})
+    resp = inv_client.get(_company_url(invitation_app), headers=_auth(admin_token))
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["legal_mentions"] == {}
+    schema = body["legal_mentions_schema"]
+    keys = [f["key"] for f in schema["fields"]]
+    assert keys[:3] == ["forme_juridique_capital", "immatriculation", "decennale_assureur"]
+    assert len(keys) == 16 and "penalites_retard" in keys and "indemnite_recouvrement" in keys
+    assert all(f["max_length"] == 300 and f["name"] for f in schema["fields"])
+    assert schema["extra_lines"] == {
+        "key": "extra_lines",
+        "max_lines": 5,
+        "max_length": 300,
+        "prints_on": ["devis", "facture", "both"],
+    }
+
+
+def test_put_stores_filled_lines_and_drops_blank_ones(inv_client, admin_token, invitation_app):
+    body = _set_mentions(
+        inv_client,
+        admin_token,
+        invitation_app,
+        {
+            "forme_juridique_capital": "  SARL au capital de 10 000 €  ",
+            "immatriculation": "   ",
+            "extra_lines": [{"text": "Ligne libre", "prints_on": "facture"}, {"text": "", "prints_on": "both"}],
+        },
+    )
+    assert body["legal_mentions"] == {
+        "forme_juridique_capital": "SARL au capital de 10 000 €",
+        "extra_lines": [{"text": "Ligne libre", "prints_on": "facture"}],
+    }
+    # Absent: unchanged. Null: unchanged too (only {} clears).
+    other = inv_client.put(
+        _company_url(invitation_app), json={"legal_name": "Folio Test SARL"}, headers=_auth(admin_token)
+    )
+    assert other.get_json()["legal_mentions"]["forme_juridique_capital"] == "SARL au capital de 10 000 €"
+    null = inv_client.put(_company_url(invitation_app), json={"legal_mentions": None}, headers=_auth(admin_token))
+    assert null.status_code == 200 and null.get_json()["legal_mentions"] != {}
+    assert _set_mentions(inv_client, admin_token, invitation_app, {})["legal_mentions"] == {}
+
+
+@pytest.mark.parametrize(
+    "mentions",
+    [
+        {"unknown_key": "x"},
+        {"immatriculation": "x" * 301},
+        {"immatriculation": 12},
+        {"extra_lines": [{"text": "a", "prints_on": "both"}] * 6},
+        {"extra_lines": [{"text": "a", "prints_on": "never"}]},
+        {"extra_lines": [{"text": "x" * 301, "prints_on": "both"}]},
+        {"extra_lines": "one line"},
+    ],
+)
+def test_put_refuses_what_the_registry_does_not_allow_and_saves_nothing(
+    inv_client, admin_token, invitation_app, mentions
+):
+    _set_mentions(inv_client, admin_token, invitation_app, {"escompte": "néant"})
+    resp = inv_client.put(_company_url(invitation_app), json={"legal_mentions": mentions}, headers=_auth(admin_token))
+    # The route's validation answer (as for a bad SIRET): 422, with the reason; never cut silently.
+    assert resp.status_code == 422, resp.get_data(as_text=True)
+    assert resp.get_json()["details"][0]["loc"] == ["legal_mentions"]
+    got = inv_client.get(_company_url(invitation_app), headers=_auth(admin_token)).get_json()
+    assert got["legal_mentions"] == {"escompte": "néant"}
+
+
+def test_a_member_reads_the_lines_but_cannot_edit_them(inv_client, admin_token, member_token, invitation_app):
+    _set_mentions(inv_client, admin_token, invitation_app, {"escompte": "néant"})
+    resp = inv_client.put(
+        _company_url(invitation_app), json={"legal_mentions": {"escompte": "x"}}, headers=_auth(member_token)
+    )
+    assert resp.status_code == 403
+    read = inv_client.get(_company_url(invitation_app), headers=_auth(member_token))
+    assert read.status_code == 200 and read.get_json()["legal_mentions"] == {"escompte": "néant"}
+
+
+# ---------------------------------------------------------------------------
+# New documents: the copy, on all five creation paths
+# ---------------------------------------------------------------------------
+
+
+def test_create_copies_the_lines_and_the_site_address(inv_client, admin_token, invitation_app, sites):
+    _set_mentions(inv_client, admin_token, invitation_app, FILLED)
+    doc = _create(inv_client, admin_token, invitation_app, project_id=sites["address"])
+    assert doc["issuer_legal_mentions"] == FILLED
+    assert doc["objet_text"] == ADDRESS_ONE_LINE
+
+
+def test_site_without_address_gives_its_name_and_no_site_no_objet(inv_client, admin_token, invitation_app, sites):
+    _set_mentions(inv_client, admin_token, invitation_app, {})
+    named = _create(inv_client, admin_token, invitation_app, project_id=sites["no_address"])
+    assert named["objet_text"] == "Chantier sans adresse"
+    assert "Objet : Chantier sans adresse" in _pdf_lines(inv_client, admin_token, named["id"])
+    bare = _create(inv_client, admin_token, invitation_app)
+    assert bare["objet_text"] is None and bare["issuer_legal_mentions"] == {}
+    lines = _pdf_lines(inv_client, admin_token, bare["id"])
+    assert not any(line.startswith("Objet") for line in lines)
+    assert "Veuillez trouver ci-après notre devis." in lines
+
+
+def test_clone_template_import_and_convert_copy_too(inv_client, admin_token, invitation_app, sites):
+    _set_mentions(inv_client, admin_token, invitation_app, {"escompte": "néant"})
+    devis = _create(inv_client, admin_token, invitation_app, project_id=sites["address"])
+
+    clone = inv_client.post(f"/api/v1/billing-documents/{devis['id']}/clone", json={}, headers=_auth(admin_token))
+    assert clone.status_code == 201, clone.get_data(as_text=True)
+    assert clone.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
+    assert clone.get_json()["objet_text"] == ADDRESS_ONE_LINE
+
+    template = inv_client.post(
+        "/api/v1/billing-document-templates",
+        json={
+            "kind": "devis",
+            "name": "Modèle S3-BE-3",
+            "company_id": invitation_app._test_company_id,
+            "items": [{"description": "Peinture", "quantity": "1", "unit_price": "800", "vat_rate": "20"}],
+        },
+        headers=_auth(admin_token),
+    )
+    assert template.status_code == 201, template.get_data(as_text=True)
+    from_template = inv_client.post(
+        f"/api/v1/billing-documents/from-template/{template.get_json()['id']}",
+        json={
+            "recipient_name": "SCI Les Tilleuls",
+            "company_id": invitation_app._test_company_id,
+            "project_id": sites["other"],
+        },
+        headers=_auth(admin_token),
+    )
+    assert from_template.status_code == 201, from_template.get_data(as_text=True)
+    assert from_template.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
+    assert from_template.get_json()["objet_text"] == "3 quai Marcel Boyer, 94200 Ivry-sur-Seine"
+
+    imported = inv_client.post(
+        "/api/v1/billing-documents/import",
+        json={
+            "kind": "facture",
+            "recipient_name": "SCI Les Tilleuls",
+            "company_id": invitation_app._test_company_id,
+            "document_number": "IMP-S3BE3-001",
+            "status": "sent",
+            "project_id": sites["address"],
+            "items": [{"description": "Reprise", "quantity": "1", "unit_price": "100", "vat_rate": "20"}],
+        },
+        headers=_auth(admin_token),
+    )
+    assert imported.status_code == 201, imported.get_data(as_text=True)
+    assert imported.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
+    assert imported.get_json()["objet_text"] == ADDRESS_ONE_LINE
+    assert imported.get_json()["document_number"] == "IMP-S3BE3-001"
+
+    _accept(inv_client, admin_token, devis["id"])
+    facture = inv_client.post(
+        f"/api/v1/billing-documents/{devis['id']}/convert-to-facture", json={}, headers=_auth(admin_token)
+    )
+    assert facture.status_code == 201, facture.get_data(as_text=True)
+    assert facture.get_json()["issuer_legal_mentions"] == {"escompte": "néant"}
+    assert facture.get_json()["objet_text"] == ADDRESS_ONE_LINE
+
+
+def test_converting_an_old_devis_gives_a_new_facture_and_leaves_the_devis_as_it_was(
+    inv_client, admin_token, invitation_app, sites
+):
+    _set_mentions(inv_client, admin_token, invitation_app, {})
+    devis = _create(inv_client, admin_token, invitation_app, project_id=sites["address"])
+    _make_old(invitation_app, devis["id"])
+    before = _pdf_lines(inv_client, admin_token, devis["id"])
+    assert any(line.startswith("Objet : Chantier Vitry — 12 rue de la Paix") for line in before)
+
+    _set_mentions(inv_client, admin_token, invitation_app, FILLED)
+    _accept(inv_client, admin_token, devis["id"])
+    facture = inv_client.post(
+        f"/api/v1/billing-documents/{devis['id']}/convert-to-facture", json={}, headers=_auth(admin_token)
+    ).get_json()
+    assert facture["issuer_legal_mentions"] == FILLED
+    assert facture["objet_text"] == ADDRESS_ONE_LINE
+
+    got = inv_client.get(f"/api/v1/billing-documents/{devis['id']}", headers=_auth(admin_token)).get_json()
+    assert got["issuer_legal_mentions"] is None and got["objet_text"] is None
+    assert _pdf_lines(inv_client, admin_token, devis["id"]) == before
+
+
+# ---------------------------------------------------------------------------
+# Old documents never change; new ones are frozen at creation
+# ---------------------------------------------------------------------------
+
+
+def test_an_old_document_prints_the_same_before_and_after_the_profile_is_filled(
+    inv_client, admin_token, invitation_app, sites
+):
+    _set_mentions(inv_client, admin_token, invitation_app, {})
+    facture = _create(
+        inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"], notes="Accès par la cour"
+    )
+    _make_old(invitation_app, facture["id"])
+    pdf_before = _pdf_lines(inv_client, admin_token, facture["id"])
+    xlsx_before = _xlsx_values(inv_client, admin_token, facture["id"])
+    assert any(line.startswith(BUILT_IN_NOTE_START) for line in pdf_before)
+
+    _set_mentions(
+        inv_client, admin_token, invitation_app, {**FILLED, "extra_lines": [{"text": "Libre", "prints_on": "both"}]}
+    )
+    assert _pdf_lines(inv_client, admin_token, facture["id"]) == pdf_before
+    assert _xlsx_values(inv_client, admin_token, facture["id"]) == xlsx_before
+    got = inv_client.get(f"/api/v1/billing-documents/{facture['id']}", headers=_auth(admin_token)).get_json()
+    assert got["document_number"] == facture["document_number"]
+
+
+def test_a_draft_keeps_its_lines_and_a_clone_takes_the_new_ones(inv_client, admin_token, invitation_app, sites):
+    _set_mentions(inv_client, admin_token, invitation_app, {"penalites_retard": "taux légal × 3"})
+    draft = _create(inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"])
+    _set_mentions(inv_client, admin_token, invitation_app, {"penalites_retard": "taux BCE + 10 points"})
+
+    # An edit of the draft (same site sent again) keeps both copies.
+    edited = inv_client.put(
+        f"/api/v1/billing-documents/{draft['id']}",
+        json={"notes": "modifié", "project_id": sites["address"]},
+        headers=_auth(admin_token),
+    )
+    assert edited.status_code == 200, edited.get_data(as_text=True)
+    assert edited.get_json()["issuer_legal_mentions"] == {"penalites_retard": "taux légal × 3"}
+    assert edited.get_json()["objet_text"] == ADDRESS_ONE_LINE
+    assert "Pénalités de retard : taux légal × 3" in _pdf_lines(inv_client, admin_token, draft["id"])
+
+    clone = inv_client.post(f"/api/v1/billing-documents/{draft['id']}/clone", json={}, headers=_auth(admin_token))
+    assert clone.get_json()["issuer_legal_mentions"] == {"penalites_retard": "taux BCE + 10 points"}
+
+
+def test_a_new_document_moved_to_another_site_takes_that_sites_objet(inv_client, admin_token, invitation_app, sites):
+    _set_mentions(inv_client, admin_token, invitation_app, {})
+    doc = _create(inv_client, admin_token, invitation_app)
+    assert doc["objet_text"] is None
+    linked = inv_client.put(
+        f"/api/v1/billing-documents/{doc['id']}", json={"project_id": sites["other"]}, headers=_auth(admin_token)
+    ).get_json()
+    assert linked["objet_text"] == "3 quai Marcel Boyer, 94200 Ivry-sur-Seine"
+    unlinked = inv_client.put(
+        f"/api/v1/billing-documents/{doc['id']}", json={"project_id": None}, headers=_auth(admin_token)
+    ).get_json()
+    assert unlinked["objet_text"] is None and unlinked["issuer_legal_mentions"] == {}
+
+
+# ---------------------------------------------------------------------------
+# What new documents print (po.md §3.6)
+# ---------------------------------------------------------------------------
+
+
+def test_every_field_empty_a_new_facture_differs_only_by_objet(inv_client, admin_token, invitation_app, sites):
+    _set_mentions(inv_client, admin_token, invitation_app, {})
+    facture = _create(inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"])
+    new_lines = _pdf_lines(inv_client, admin_token, facture["id"])
+    assert f"Objet : {ADDRESS_ONE_LINE}" in new_lines
+    assert any(line.startswith(BUILT_IN_NOTE_START) for line in new_lines)
+
+    _make_old(invitation_app, facture["id"])
+    old_lines = _pdf_lines(inv_client, admin_token, facture["id"])
+    diff = [(a, b) for a, b in zip(old_lines, new_lines) if a != b]
+    assert len(old_lines) == len(new_lines)
+    assert diff == [(next(line for line in old_lines if line.startswith("Objet")), f"Objet : {ADDRESS_ONE_LINE}")]
+
+
+def test_filled_fields_print_on_the_new_devis_and_facture_without_empty_labels(
+    inv_client, admin_token, invitation_app, sites
+):
+    _set_mentions(inv_client, admin_token, invitation_app, FILLED)
+    devis = _pdf_lines(
+        inv_client, admin_token, _create(inv_client, admin_token, invitation_app, project_id=sites["address"])["id"]
+    )
+    facture_doc = _create(inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"])
+    facture = _pdf_lines(inv_client, admin_token, facture_doc["id"])
+
+    for line in DEVIS_LINES:
+        assert line in devis and line in facture
+    for line in FACTURE_ONLY_LINES:
+        assert line in facture and line not in devis
+    # The company's own late-payment line replaces the built-in note: never twice.
+    assert not any(line.startswith(BUILT_IN_NOTE_START) for line in facture)
+    # No label of an empty field (RC pro, médiateur, déchets, ...).
+    joined = "\n".join(devis + facture)
+    for label in ("Assurance RC professionnelle", "Médiateur de la consommation", "Gestion des déchets", "Catégorie"):
+        assert label not in joined
+    assert f"Objet : {ADDRESS_ONE_LINE}" in devis and f"Objet : {ADDRESS_ONE_LINE}" in facture
+
+    cells = _xlsx_values(inv_client, admin_token, facture_doc["id"])
+    for line in DEVIS_LINES + FACTURE_ONLY_LINES:
+        assert line in cells
+    assert ADDRESS_ONE_LINE in cells and LATE_PAYMENT_NOTE not in cells
+
+
+def test_long_values_and_five_free_lines_still_lay_out(inv_client, admin_token, invitation_app, sites):
+    from app.domain.billing.legal_mentions import LEGAL_MENTIONS
+
+    long = {m.key: (m.key + " ") * 40 for m in LEGAL_MENTIONS}
+    long = {k: v[:300] for k, v in long.items()}
+    long["extra_lines"] = [{"text": f"Ligne libre {i} " + "x" * 280, "prints_on": "both"} for i in range(5)]
+    _set_mentions(inv_client, admin_token, invitation_app, long)
+    facture = _create(
+        inv_client,
+        admin_token,
+        invitation_app,
+        kind="facture",
+        project_id=sites["address"],
+    )
+    lines = _pdf_lines(inv_client, admin_token, facture["id"])
+    joined = " ".join(lines)
+    assert "COORDONNÉES BANCAIRES" in joined or "Total" in joined
+    assert "Ligne libre 4" in joined
+    cells = _xlsx_values(inv_client, admin_token, facture["id"])
+    assert any(c.startswith("Ligne libre 4") for c in cells)
+    _set_mentions(inv_client, admin_token, invitation_app, {})

@@ -57,6 +57,11 @@ class CompanyModel(Base):
     # Navigation sections the company hides for its members (list of section keys).
     hidden_sections = Column(JSON, nullable=False, default=list, server_default="[]")
 
+    # Legal lines printed on NEW quotes and invoices (S3-BE-3, plan §4.3): registry keys of
+    # app.domain.billing.legal_mentions plus "extra_lines". Data, not columns: a key the
+    # accountant adds later needs no migration. {} = none filled.
+    legal_mentions = Column(JSON, nullable=False, default=dict, server_default="{}")
+
     # "Mặc định khi trả lương" (S3-BE-2, po.md §2.2): the payment method preselected when
     # wages are paid (single dialog, phone pay sheets, "Trả cả tháng"). Null = nothing
     # preselected, as before. An archived (inactive) default counts as none, and archiving
