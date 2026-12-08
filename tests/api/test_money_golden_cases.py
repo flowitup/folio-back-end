@@ -316,6 +316,16 @@ def read_answers(world: Json, built: Json, want: Json) -> Json:
             key=lambda m: (m["year"], m["month"]),
         )
 
+    if "labor_owed_workers" in want:
+        body = api.call("GET", f"/api/v1/projects/{pid}/labor-owed-workers")
+        answers["labor_owed_workers"] = {
+            "workers": [
+                {"worker": ids["worker_keys"][w["worker_id"]], "owed": eur(w["owed"]), "overpaid": eur(w["overpaid"])}
+                for w in body["workers"]
+            ],
+            "total_owed": eur(body["total_owed"]),
+        }
+
     return answers
 
 
@@ -390,10 +400,36 @@ def wages_month_by_month(api: Json) -> Json:
     return result
 
 
+def wages_owed_list(api: Json) -> Json:
+    """Owner card C4 = A (2026-12-08), on the rule of 2026-10-18: who is still owed, largest first.
+
+    A worker is owed the sum of the months they are owed under ``wages_month_by_month`` and is
+    listed only when that is above 0; an overpaid month stays apart. The list endpoint must give
+    the very lines the two summaries give when worked out by hand.
+    """
+    per_worker = wages_month_by_month(api)["workers"]
+    lines = sorted(
+        (
+            {"worker": worker, "owed": entry["totals"]["owed"], "overpaid": entry["totals"]["overpaid"]}
+            for worker, entry in per_worker.items()
+            if entry["totals"]["owed"] > ZERO
+        ),
+        # Largest first; equal amounts go by name, which no golden case needs yet.
+        key=lambda line: (-line["owed"], line["worker"]),
+    )
+    owed_list = {"workers": lines, "total_owed": sum((line["owed"] for line in lines), ZERO)}
+    assert api["labor_owed_workers"] == owed_list, "GET labor-owed-workers disagrees with the two summaries"
+    if "project" in api:
+        # Since T-03 (Part B line 7) the list adds up to the project's "Lương chưa trả".
+        assert api["project"]["labor_unpaid"] == owed_list["total_owed"], "list total != project labor_unpaid"
+    return owed_list
+
+
 RULES: dict[str, Callable[[Json], Json]] = {
     "bank_credit_remaining": bank_credit_remaining,
     "budget_remaining": budget_remaining,
     "wages_month_by_month": wages_month_by_month,
+    "wages_owed_list": wages_owed_list,
 }
 
 

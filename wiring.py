@@ -611,6 +611,8 @@ class Container:
     list_labor_entries_usecase: Optional[ListLaborEntriesUseCase] = None
     get_labor_summary_usecase: Optional[GetLaborSummaryUseCase] = None
     get_monthly_labor_summary_usecase: Optional[GetMonthlyLaborSummaryUseCase] = None
+    # Who is still owed, month by month (owner card C4; the C2 preview reads it too).
+    get_owed_workers_usecase: Optional[Any] = None  # GetOwedWorkersUseCase
     # D3 day roster — wired in app/__init__.py once authz_reader exists (needs
     # worker_repository + labor_entry_repository + the company-aware authz reader).
     get_day_roster_usecase: Optional[Any] = None  # GetDayRosterUseCase
@@ -920,6 +922,17 @@ def configure_container(
             attachment_storage,
         )
         container.get_labor_payments_summary_usecase = GetLaborPaymentsSummaryUseCase(invoice_repository)
+
+    # Who is still owed (C4): earned from the labor entries, paid from the labor invoices,
+    # names and is_active from the workers — the same reads as the two summary routes.
+    if worker_repository and labor_entry_repository and invoice_repository:
+        from app.application.labor.owed_workers_usecase import GetOwedWorkersUseCase
+
+        container.get_owed_workers_usecase = GetOwedWorkersUseCase(
+            entry_repo=labor_entry_repository,
+            invoice_repo=invoice_repository,
+            worker_repo=worker_repository,
+        )
 
     # Wire invoice export use case (requires both invoice_repository and project_repository)
     if invoice_repository and project_repository:

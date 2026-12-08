@@ -6,7 +6,7 @@
     "money": "Euros as JSON numbers with at most two decimals. Compare on the cent.",
     "keys": "Workers ('w1') and factures ('f1') are named by keys local to a case. A replay maps each key to an id of its own; 'source_billing_document' holds the key of the facture a release row came from, or null.",
     "setup": "What is entered, through the API. 'ledger' rows become POST /projects/{id}/invoices, 'factures' become billing documents moved to their status, 'attendance' becomes full or half days on the first weekdays of the month.",
-    "api": "What the API answers for the case, in the shape the clients read: GET /projects/{id}, GET /projects/{id}/invoices, GET /projects/{id}/labor-monthly-summary, GET /projects/{id}/labor-payments-summary, GET /billing-documents/{id}. Only the fields a rule needs are listed; rows are compared as a set.",
+    "api": "What the API answers for the case, in the shape the clients read: GET /projects/{id}, GET /projects/{id}/invoices, GET /projects/{id}/labor-monthly-summary, GET /projects/{id}/labor-payments-summary, GET /projects/{id}/labor-owed-workers, GET /billing-documents/{id}. Only the fields a rule needs are listed; rows are compared as a set.",
     "expected": "The figures the screens show, derived from the 'api' block by the case's rule."
   },
   "rules": {
@@ -24,12 +24,17 @@
       "decided": "Owner, 2026-10-18; the project totals follow it (owner, Part B line 7, 2026-12-08, T-03)",
       "rule": "Each month's wages stand alone: an overpaid month is not netted against an unpaid one, and an overpayment is not carried into the next month. The project's 'Lương chưa trả' adds up the months still owed.",
       "figures": "Per worker and service month: earned = labor-monthly-summary total_cost, paid = labor-payments-summary paid; owed = max(0, earned − paid); overpaid = max(0, paid − earned). Totals add the months up: owed and overpaid are two separate sums, never earned − paid. The project's labor_unpaid (GET /projects/{id}) = Σ owed over its workers and months; labor_accrued = Σ earned; labor_paid = Σ paid."
+    },
+    "wages_owed_list": {
+      "decided": "Owner card C4 = A, 2026-12-08, on the rule of 2026-10-18",
+      "rule": "'Lương' opens on the workers of the site still owed, largest first: a worker is owed the sum of the months they are owed under wages_month_by_month, and is listed only when that sum is above 0. An overpaid month is shown apart and never lowers what is owed.",
+      "figures": "Per worker: owed = Σ max(0, earned − paid) over the months, overpaid = Σ max(0, paid − earned). Lines with owed > 0, sorted by owed (largest first), then name. total_owed = Σ owed of the lines. GET /projects/{id}/labor-owed-workers answers the same lines."
     }
   },
   "not_covered": [
     "Refund totals ('Chờ hoàn' company and bank channels, refundable_amount): open owner question Q2 (T-04, T-06).",
     "Labor payments without a service month (decided, owner, Part B line 7, 2026-12-08: they settle no month; they count in labor_paid, not against labor_unpaid): tested in tests/api/test_project_spent_breakdown.py, no golden case yet.",
-    "Cash advances, returns (avoirs) and bank-refund releases: not part of the three rules above."
+    "Cash advances, returns (avoirs) and bank-refund releases: not part of the rules above."
   ],
   "payment_methods": {
     "bank_transfer": {"label": "Chuyển khoản ngân hàng", "purse": "company"},
@@ -371,6 +376,104 @@
           }
         },
         "labor_unpaid": 200.00
+      }
+    },
+    {
+      "id": "owed-list-largest-first-overpaid-month-apart",
+      "rule": "wages_owed_list",
+      "title": "Who is still owed (C4): Sơn 1 200 with his overpaid October apart (never 700), then Bình 500; Cường is settled and left out; 1 700 in all",
+      "setup": {
+        "project": {"name": "Golden – Nhà Ivry", "address": "8 rue Marat, 94200 Ivry-sur-Seine", "budget": 120000.00},
+        "workers": [
+          {"key": "w1", "name": "Hoàng Văn Sơn", "daily_rate": 120.00},
+          {"key": "w2", "name": "Trần Văn Bình", "daily_rate": 110.00},
+          {"key": "w3", "name": "Lê Văn Cường", "daily_rate": 100.00}
+        ],
+        "attendance": [
+          {"worker": "w1", "month": "2026-10", "full_days": 22, "half_days": 0},
+          {"worker": "w1", "month": "2026-11", "full_days": 9, "half_days": 2},
+          {"worker": "w2", "month": "2026-11", "full_days": 10, "half_days": 0},
+          {"worker": "w3", "month": "2026-11", "full_days": 5, "half_days": 0}
+        ],
+        "ledger": [
+          {
+            "type": "labor",
+            "issue_date": "2026-10-16",
+            "recipient_name": "Hoàng Văn Sơn",
+            "payment_method": "cash",
+            "worker": "w1",
+            "service_month": "2026-10",
+            "items": [{"description": "Ứng lương tháng 10/2026 (tiền mặt)", "quantity": 1, "unit_price": 500.00, "vat_rate": 0}]
+          },
+          {
+            "type": "labor",
+            "issue_date": "2026-11-05",
+            "recipient_name": "Hoàng Văn Sơn",
+            "payment_method": "bank_transfer",
+            "worker": "w1",
+            "service_month": "2026-10",
+            "items": [{"description": "Lương tháng 10/2026", "quantity": 1, "unit_price": 2640.00, "vat_rate": 0}]
+          },
+          {
+            "type": "labor",
+            "issue_date": "2026-11-28",
+            "recipient_name": "Trần Văn Bình",
+            "payment_method": "bank_transfer",
+            "worker": "w2",
+            "service_month": "2026-11",
+            "items": [{"description": "Lương tháng 11/2026 (đợt 1)", "quantity": 1, "unit_price": 600.00, "vat_rate": 0}]
+          },
+          {
+            "type": "labor",
+            "issue_date": "2026-12-03",
+            "recipient_name": "Lê Văn Cường",
+            "payment_method": "bank_transfer",
+            "worker": "w3",
+            "service_month": "2026-11",
+            "items": [{"description": "Lương tháng 11/2026", "quantity": 1, "unit_price": 500.00, "vat_rate": 0}]
+          }
+        ]
+      },
+      "api": {
+        "project": {"labor_accrued": 5440.00, "labor_paid": 4240.00, "labor_unpaid": 1700.00},
+        "invoices": {
+          "rows": [
+            {"type": "labor", "worker": "w1", "service_month": "2026-10-01", "total_amount": 500.00},
+            {"type": "labor", "worker": "w1", "service_month": "2026-10-01", "total_amount": 2640.00},
+            {"type": "labor", "worker": "w2", "service_month": "2026-11-01", "total_amount": 600.00},
+            {"type": "labor", "worker": "w3", "service_month": "2026-11-01", "total_amount": 500.00}
+          ]
+        },
+        "labor_monthly_summary": [
+          {"year": 2026, "month": 10, "workers": [{"worker": "w1", "days_worked": 22, "total_cost": 2640.00}]},
+          {
+            "year": 2026,
+            "month": 11,
+            "workers": [
+              {"worker": "w1", "days_worked": 10, "total_cost": 1200.00},
+              {"worker": "w3", "days_worked": 5, "total_cost": 500.00},
+              {"worker": "w2", "days_worked": 10, "total_cost": 1100.00}
+            ]
+          }
+        ],
+        "labor_payments_summary": [
+          {"year": 2026, "month": 10, "workers": [{"worker": "w1", "paid": 3140.00}]},
+          {"year": 2026, "month": 11, "workers": [{"worker": "w3", "paid": 500.00}, {"worker": "w2", "paid": 600.00}]}
+        ],
+        "labor_owed_workers": {
+          "workers": [
+            {"worker": "w1", "owed": 1200.00, "overpaid": 500.00},
+            {"worker": "w2", "owed": 500.00, "overpaid": 0.00}
+          ],
+          "total_owed": 1700.00
+        }
+      },
+      "expected": {
+        "workers": [
+          {"worker": "w1", "owed": 1200.00, "overpaid": 500.00},
+          {"worker": "w2", "owed": 500.00, "overpaid": 0.00}
+        ],
+        "total_owed": 1700.00
       }
     }
   ]
