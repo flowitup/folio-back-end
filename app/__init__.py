@@ -1864,6 +1864,25 @@ def _configure_di_container() -> None:
             worker_reader=_worker_reader,
         )
 
+        # "Trả cả tháng" (S3-BE-2): the single payment's prepare(), one add_all, one commit.
+        if _c.get_owed_workers_usecase is not None:
+            from sqlalchemy.exc import IntegrityError as _IntegrityError
+
+            from app.application.labor.pay_month_usecase import PayMonthUseCase as _PayMonthUC
+            from app.infrastructure.adapters.sqlalchemy_labor_bulk_payment_batch import (
+                SQLAlchemyLaborBulkPaymentBatchRepository as _BatchRepo,
+            )
+
+            _c.pay_month_usecase = _PayMonthUC(
+                invoice_repo=_c.invoice_repository,
+                create_invoice_usecase=_c.create_invoice_usecase,
+                get_owed_workers_usecase=_c.get_owed_workers_usecase,
+                batches=_BatchRepo(db.session),
+                db_session=db.session,
+                is_unique_violation=lambda e: isinstance(e, _IntegrityError)
+                and "uq_labor_bulk_payment_batches_project_key" in str(getattr(e, "orig", e)),
+            )
+
     # -----------------------------------------------------------------------
     # Worker rate-change repo + use-cases (effective-dated pay-rate timeline)
     # CRITICAL: any use-case added here MUST also appear in the invitation_app

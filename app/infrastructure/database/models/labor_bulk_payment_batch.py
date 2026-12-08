@@ -10,7 +10,7 @@ and writes nothing.
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import JSON, Column, Date, DateTime, ForeignKey, UniqueConstraint
+from sqlalchemy import JSON, Column, Date, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.infrastructure.database.models.base import Base
@@ -39,6 +39,9 @@ class LaborBulkPaymentBatchModel(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     # The labor invoices the batch created, as strings, in the order of the request.
     invoice_ids = Column(InvoiceIdsJSON, nullable=False, default=list)
+    # sha256 of month|date|method|sorted(worker:amount): the same key with other content is
+    # a client bug (409 idempotency_key_reused), never a replay.
+    request_fingerprint = Column(String(64), nullable=False)
 
     def __repr__(self) -> str:
         return f"<LaborBulkPaymentBatch project={self.project_id} month={self.service_month}>"

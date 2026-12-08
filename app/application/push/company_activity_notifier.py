@@ -153,6 +153,7 @@ class CompanyActivityNotifier:
         all_sites: bool = False,
         extra_data: Optional[Dict[str, str]] = None,
         record: bool = True,
+        push: bool = True,
     ) -> None:
         """Notify every admin of the company except ``actor_id``. Never raises.
 
@@ -162,7 +163,8 @@ class CompanyActivityNotifier:
         reader's own format, ``role`` as the localized role name, and ``variant`` picks a
         more precise expense title (released_funds / cash_advance / return). ``all_sites``
         says a worker was stopped company-wide. ``extra_data`` adds ids the apps route on.
-        ``record=False`` pushes without a bell activity entry."""
+        ``record=False`` pushes without a bell activity entry; ``push=False`` writes the bell
+        entry without a push (rows 2..N of a "Trả cả tháng")."""
         try:
             if event not in _EVENTS:
                 return
@@ -216,6 +218,7 @@ class CompanyActivityNotifier:
                 data=data,
                 exclude=actor_id,
                 record=record,
+                push=push,
             )
         except Exception:  # telling the others must never break the action itself
             logger.exception("company activity notification failed event=%s", event)

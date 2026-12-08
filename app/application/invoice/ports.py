@@ -116,6 +116,14 @@ class IInvoiceRepository(ABC):
     @abstractmethod
     def create(self, invoice: Invoice) -> Invoice: ...
 
+    def add_all(self, invoices: List[Invoice]) -> List[Invoice]:
+        """Insert several prepared invoices in the caller's transaction: flush, never commit.
+
+        Used by "Trả cả tháng" (S3-BE-2), which commits once for the whole month. Not
+        abstract, so fakes that never bulk-write need nothing new.
+        """
+        raise NotImplementedError
+
     @abstractmethod
     def find_by_id(self, invoice_id: UUID) -> Optional[Invoice]: ...
 

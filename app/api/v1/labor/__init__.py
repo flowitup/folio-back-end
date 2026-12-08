@@ -16,4 +16,5 @@ from app.api.v1.labor import (  # noqa: E402, F401
     roster_routes,
     month_closure_routes,
     owed_routes,
+    bulk_payment_routes,
 )

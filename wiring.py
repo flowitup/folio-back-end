@@ -615,6 +615,7 @@ class Container:
     get_monthly_labor_summary_usecase: Optional[GetMonthlyLaborSummaryUseCase] = None
     # Who is still owed, month by month (owner card C4; the C2 preview reads it too).
     get_owed_workers_usecase: Optional[Any] = None  # GetOwedWorkersUseCase
+    pay_month_usecase: Optional[Any] = None  # PayMonthUseCase ("Trả cả tháng", S3-BE-2)
     # D3 day roster — wired in app/__init__.py once authz_reader exists (needs
     # worker_repository + labor_entry_repository + the company-aware authz reader).
     get_day_roster_usecase: Optional[Any] = None  # GetDayRosterUseCase

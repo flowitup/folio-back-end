@@ -77,6 +77,16 @@ class CreateInvoiceUseCase:
         self._worker_reader = worker_reader
 
     def execute(self, request: CreateInvoiceRequest) -> InvoiceResponse:
+        saved = self._repo.create(self.prepare(request))
+        return InvoiceResponse.from_entity(saved)
+
+    def prepare(self, request: CreateInvoiceRequest) -> Invoice:
+        """Validate the request and build the invoice, numbered, without saving it.
+
+        ``execute`` saves it at once; "Trả cả tháng" (S3-BE-2) prepares one per worker and
+        saves them all in one transaction, so numbering and validation stay the ones of a
+        single payment.
+        """
         # Validate recipient
         name = request.recipient_name.strip() if request.recipient_name else ""
         if not name:
@@ -271,6 +281,4 @@ class CreateInvoiceUseCase:
             highlight_color=request.highlight_color,
             is_cash_advance=bool(request.is_cash_advance),
         )
-
-        saved = self._repo.create(invoice)
-        return InvoiceResponse.from_entity(saved)
+        return invoice
