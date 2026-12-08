@@ -75,14 +75,6 @@ def _jsonb_to_items(raw: list) -> List[InvoiceItem]:
 _items_total = items_total
 
 
-def _project_company_id(session: Session, project_id: UUID) -> Optional[UUID]:
-    """Return the company_id owning project_id, or None if the project has no company."""
-    from app.infrastructure.database.models.project import ProjectModel
-
-    row = session.query(ProjectModel.company_id).filter_by(id=project_id).first()
-    return row[0] if row and row[0] else None
-
-
 def _company_by_project(session: Session, project_ids: List[UUID]) -> dict:
     """Map each project id to its company id (None without one), in one query."""
     from app.infrastructure.database.models.project import ProjectModel
