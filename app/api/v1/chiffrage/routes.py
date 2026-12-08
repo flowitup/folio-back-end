@@ -147,6 +147,9 @@ def _poste_json(p: Any) -> dict[str, Any]:
         "name": p.name,
         "note": p.note,
         "position": p.position,
+        "status": p.status,
+        "progress_note": p.progress_note,
+        "progress_at": p.progress_at.isoformat() if p.progress_at else None,
     }
 
 
@@ -309,6 +312,8 @@ def update_poste(project_id: str, poste_id: UUID) -> Any:
             poste_id=poste_id,
             name=_sentinel(body, "name", unset),
             note=_sentinel(body, "note", unset),
+            status=_sentinel(body, "status", unset),
+            progress_note=_sentinel(body, "progress_note", unset),
         )
         return jsonify(_poste_json(poste)), 200
 

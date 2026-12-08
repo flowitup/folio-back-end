@@ -43,7 +43,16 @@ class UpdatePosteUseCase:
         self._repo = repo
         self._db = db_session
 
-    def execute(self, *, project_id: UUID, poste_id: UUID, name: object, note: object) -> ChiffragePoste:
+    def execute(
+        self,
+        *,
+        project_id: UUID,
+        poste_id: UUID,
+        name: object,
+        note: object,
+        status: object = ChiffragePoste._UNSET,
+        progress_note: object = ChiffragePoste._UNSET,
+    ) -> ChiffragePoste:
         """Fields left as the entity's _UNSET sentinel keep their current value."""
         poste = owned_poste(self._repo, poste_id, project_id)
         U = ChiffragePoste._UNSET
@@ -54,6 +63,12 @@ class UpdatePosteUseCase:
                 else clean_name(None if name is None else str(name), field="Poste name", max_length=MAX_POSTE_NAME)
             ),
             note=(U if note is U else clean_optional_text(note if note is None else str(note))),
+            status=U if status is U else status,
+            progress_note=(
+                U
+                if progress_note is U
+                else clean_optional_text(progress_note if progress_note is None else str(progress_note))
+            ),
         )
         self._repo.save_poste(updated)
         self._db.commit()

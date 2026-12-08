@@ -138,6 +138,9 @@ class SqlAlchemyChiffrageRepository:
         orm.name = poste.name
         orm.note = poste.note
         orm.position = poste.position
+        orm.status = poste.status
+        orm.progress_note = poste.progress_note
+        orm.progress_at = poste.progress_at
         orm.updated_at = poste.updated_at
         self._session.flush()
 

@@ -32,6 +32,9 @@ class ChiffragePosteModel(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="todo", server_default="todo")
+    progress_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    progress_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
@@ -46,6 +49,9 @@ class ChiffragePosteModel(Base):
             name=self.name,
             note=self.note,
             position=self.position,
+            status=self.status,
+            progress_note=self.progress_note,
+            progress_at=self.progress_at,
             created_at=self.created_at,
             updated_at=self.updated_at,
         )
@@ -58,6 +64,9 @@ class ChiffragePosteModel(Base):
             name=p.name,
             note=p.note,
             position=p.position,
+            status=p.status,
+            progress_note=p.progress_note,
+            progress_at=p.progress_at,
             created_at=p.created_at,
             updated_at=p.updated_at,
         )
