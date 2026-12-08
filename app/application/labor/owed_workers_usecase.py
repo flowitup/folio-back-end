@@ -70,10 +70,66 @@ class OwedWorker:
 class OwedWorkersResult:
     as_of: date
     workers: List[OwedWorker]
+    # Every worker of the project, those owed nothing included (whatever
+    # ``include_settled`` says): the input of the project's month table (C3).
+    all_workers: List[OwedWorker] = field(default_factory=list)
 
     @property
     def total_owed(self) -> Decimal:
         return sum((w.owed for w in self.workers), ZERO)
+
+
+@dataclass(frozen=True)
+class MonthRollup:
+    """One service month of the project, all the given workers together."""
+
+    month: str
+    earned: Decimal
+    paid: Decimal
+    owed: Decimal
+    overpaid: Decimal
+
+
+@dataclass(frozen=True)
+class MonthsRollup:
+    """The project's month table (TL review C3, block 1 of the site page).
+
+    Built from the same (worker, month) lines as the workers' list: per month, ``owed``
+    adds the workers' months whose ``remaining`` is above 0 and ``overpaid`` the months
+    paid beyond what they earned, never netted (``earned − paid`` is not ``owed`` as soon
+    as one worker is overpaid). ``paid_without_month`` is the labor paid with no service
+    month: it settles no month (T-03), which is why ``paid`` can differ from what was paid.
+    """
+
+    by_month: List[MonthRollup]
+    earned: Decimal
+    paid: Decimal
+    owed: Decimal
+    overpaid: Decimal
+    paid_without_month: Decimal
+
+
+def months_rollup(workers: List[OwedWorker]) -> MonthsRollup:
+    """Add the workers' months together, oldest month first."""
+    acc: Dict[str, List[Decimal]] = {}
+    for worker in workers:
+        for m in worker.months:
+            row = acc.setdefault(m.month, [ZERO, ZERO, ZERO, ZERO])
+            row[0] += m.earned
+            row[1] += m.paid
+            if m.remaining > 0:
+                row[2] += m.remaining
+            elif m.remaining < 0:
+                row[3] += -m.remaining
+    by_month = [MonthRollup(month, *acc[month]) for month in sorted(acc)]
+    return MonthsRollup(
+        by_month=by_month,
+        earned=sum((r.earned for r in by_month), ZERO),
+        paid=sum((r.paid for r in by_month), ZERO),
+        owed=sum((r.owed for r in by_month), ZERO),
+        overpaid=sum((r.overpaid for r in by_month), ZERO),
+        paid_without_month=sum((w.unassigned_paid for w in workers), ZERO),
+    )
 
 
 @dataclass(frozen=True)
@@ -152,14 +208,12 @@ class GetOwedWorkersUseCase:
             )
 
         worker_ids = set(roster) | set(months_by_worker) | set(unassigned)
-        workers: List[OwedWorker] = []
+        everyone: List[OwedWorker] = []
         for wid in worker_ids:
             months = sorted(months_by_worker.get(wid, []), key=lambda m: m.month, reverse=True)
             owed = sum((m.remaining for m in months if m.remaining > 0), ZERO)
-            if owed <= 0 and not request.include_settled:
-                continue
             name, is_active = roster.get(wid, (names.get(wid, ""), False))
-            workers.append(
+            everyone.append(
                 OwedWorker(
                     worker_id=UUID(wid),
                     name=name,
@@ -171,5 +225,6 @@ class GetOwedWorkersUseCase:
                 )
             )
 
-        workers.sort(key=lambda w: (-w.owed, w.name.casefold(), str(w.worker_id)))
-        return OwedWorkersResult(as_of=self._today(), workers=workers)
+        everyone.sort(key=lambda w: (-w.owed, w.name.casefold(), str(w.worker_id)))
+        workers = [w for w in everyone if w.owed > 0 or request.include_settled]
+        return OwedWorkersResult(as_of=self._today(), workers=workers, all_workers=everyone)
