@@ -1,5 +1,5 @@
 {
-  "about": "Golden money cases: small projects, what the API answers for them, and the figures every screen must show under the owner's decided money rules. tests/api/test_money_golden_cases.py builds each case through the API and checks both blocks; the web (Vitest) and mobile (Jest) suites replay the 'api' block through their own helpers and compare with 'expected'. See README.md, 'Money golden cases'.",
+  "about": "Golden money cases: small projects, what the API answers for them, and the figures every screen must show under the owner's decided money rules. tests/api/test_money_golden_cases.py builds each case through the API and checks both blocks; the web (Vitest) and mobile (Jest) apps are to replay the 'api' block through their own helpers and compare with 'expected' (not wired yet). See README.md, 'Money golden cases'.",
   "version": 1,
   "currency": "EUR",
   "conventions": {

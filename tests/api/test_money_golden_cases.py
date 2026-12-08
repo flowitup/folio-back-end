@@ -6,12 +6,13 @@ under the decided rule (``expected``). This module builds every case through the
 on a fresh app, checks the answers against ``api``, then derives ``expected`` from those
 answers with the rule written out below in plain Decimal arithmetic.
 
-The web (Vitest) and mobile (Jest) suites replay the same file through their own helpers,
-so the three layers cannot drift apart unnoticed (README, "Money golden cases"). Only
-decided rules belong in the file: refund totals are an open owner question and stay out.
-The project-level ``labor_unpaid`` adds up the months still owed (owner, Part B line 7,
-2026-12-08, T-03); the same answer says a payment without a service month settles no month,
-which ``test_project_spent_breakdown.py`` covers (no golden case yet).
+The web (Vitest) and mobile (Jest) apps are to replay the same file through their own
+helpers in a later wave, so that the three layers cannot drift apart unnoticed; that replay
+is not wired yet (README, "Money golden cases"). Only decided rules belong in the file:
+refund totals are an open owner question and stay out. The project-level ``labor_unpaid``
+adds up the months still owed (owner, Part B line 7, 2026-12-08, T-03); the same answer says
+a payment without a service month settles no month, which ``test_project_spent_breakdown.py``
+covers (no golden case yet).
 """
 
 from __future__ import annotations
