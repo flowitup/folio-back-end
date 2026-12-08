@@ -314,6 +314,8 @@ class Container:
     list_invoices_usecase: Optional[ListInvoicesUseCase] = None
     get_invoice_usecase: Optional[GetInvoiceUseCase] = None
     update_invoice_usecase: Optional[UpdateInvoiceUseCase] = None
+    # Tick "Ngân hàng đã hoàn cho khách" (S3-BE-6); typed loosely to keep the import local.
+    set_bank_refunded_client_usecase: Optional[Any] = None
     delete_invoice_usecase: Optional[DeleteInvoiceUseCase] = None
     get_labor_payments_summary_usecase: Optional[GetLaborPaymentsSummaryUseCase] = None
 
@@ -914,6 +916,9 @@ def configure_container(
         container.list_invoices_usecase = ListInvoicesUseCase(invoice_repository)
         container.get_invoice_usecase = GetInvoiceUseCase(invoice_repository)
         container.update_invoice_usecase = UpdateInvoiceUseCase(invoice_repository)
+        from app.application.invoice.set_bank_refunded_client_usecase import SetBankRefundedClientUseCase
+
+        container.set_bank_refunded_client_usecase = SetBankRefundedClientUseCase(invoice_repository)
         # DeleteInvoice gets the attachment repo + storage so it can clean S3 before
         # the FK CASCADE drops the metadata rows (no S3 orphans on invoice delete).
         container.delete_invoice_usecase = DeleteInvoiceUseCase(

@@ -110,6 +110,8 @@ def _model_to_entity(m: InvoiceModel) -> Invoice:
         worker_id=m.worker_id,
         is_cash_advance=bool(m.is_cash_advance),
         highlight_color=m.highlight_color,
+        bank_refunded_client_at=m.bank_refunded_client_at,
+        bank_refunded_client_by=m.bank_refunded_client_by,
     )
 
 
@@ -163,6 +165,8 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
             worker_id=invoice.worker_id,
             is_cash_advance=invoice.is_cash_advance,
             highlight_color=invoice.highlight_color,
+            bank_refunded_client_at=invoice.bank_refunded_client_at,
+            bank_refunded_client_by=invoice.bank_refunded_client_by,
         )
         self._session.add(model)
         try:
@@ -227,6 +231,10 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
         model.worker_id = invoice.worker_id
         model.is_cash_advance = invoice.is_cash_advance
         model.highlight_color = invoice.highlight_color
+        # The tick rides on the entity, so every with_updates() path keeps it
+        # (FundsReleaseAdapter.sync_funds_release when a facture's amount changes).
+        model.bank_refunded_client_at = invoice.bank_refunded_client_at
+        model.bank_refunded_client_by = invoice.bank_refunded_client_by
         self._session.commit()
         return _model_to_entity(model)
 

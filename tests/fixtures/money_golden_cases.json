@@ -10,10 +10,10 @@
     "expected": "The figures the screens show, derived from the 'api' block by the case's rule."
   },
   "rules": {
-    "bank_credit_remaining": {
-      "decided": "Owner, 2026-11-24",
-      "rule": "Bank credit left = credit (project.budget) − every released_funds row, the automatic 'Khách đã trả' rows of paid factures included. That is funds_released_total as the API returns it.",
-      "figures": "credit = project.budget; released = invoices.funds_released_total; client_paid = Σ release rows with a source_billing_document (shown on its own line, never subtracted a second time); remaining = credit − released, not clamped at zero."
+    "bank_credit_rule_a": {
+      "decided": "Owner, 2026-12-08, card option A (Part D item 1); it replaces the rule of 2026-11-24",
+      "rule": "'Chưa giải ngân' = credit (project.budget) − manual releases − bank-refund releases − client payments ticked 'Ngân hàng đã hoàn cho khách'. A client payment (the automatic 'Khách đã trả' row of a paid facture) without the tick is not deducted. Cash advances are not releases. funds_released_total and the purses do not change.",
+      "figures": "credit = project.budget; drawn = invoices.bank_credit_drawn_total = Σ rows with bank_credit_drawn (kind manual or bank_refund, or client_payment ticked); client_paid = Σ client_payment rows; client_paid_bank_refunded = Σ ticked client_payment rows; remaining = credit − drawn, not clamped at zero."
     },
     "budget_remaining": {
       "decided": "Owner (standing rule)",
@@ -34,7 +34,7 @@
   "not_covered": [
     "Refund totals ('Chờ hoàn' company and bank channels, refundable_amount): open owner question Q2 (T-04, T-06).",
     "Labor payments without a service month (decided, owner, Part B line 7, 2026-12-08: they settle no month; they count in labor_paid, not against labor_unpaid): tested in tests/api/test_project_spent_breakdown.py, no golden case yet.",
-    "Cash advances, returns (avoirs) and bank-refund releases: not part of the rules above."
+    "Returns (avoirs): not part of the rules above. Cash advances and bank-refund releases appear only in the bank-credit rule (bank_credit_rule_a), where the owner decided them on 2026-12-08."
   ],
   "payment_methods": {
     "bank_transfer": {"label": "Chuyển khoản ngân hàng", "purse": "company"},
@@ -44,9 +44,9 @@
   },
   "cases": [
     {
-      "id": "bank-credit-client-payment-counts",
-      "rule": "bank_credit_remaining",
-      "title": "A paid facture's 'Khách đã trả' row counts against the bank credit like a bank release; a facture only sent counts for nothing",
+      "id": "bank-credit-client-payment-not-ticked",
+      "rule": "bank_credit_rule_a",
+      "title": "A paid facture's 'Khách đã trả' row is not deducted from the bank credit until it is ticked 'Ngân hàng đã hoàn cho khách'; a facture only sent counts for nothing",
       "setup": {
         "project": {"name": "Golden – Nhà phố Montreuil", "address": "12 rue des Lilas, 93100 Montreuil", "budget": 185000.00},
         "ledger": [
@@ -90,10 +90,11 @@
         "project": {"budget": 185000.00},
         "invoices": {
           "funds_released_total": 90361.98,
+          "bank_credit_drawn_total": 85000.00,
           "rows": [
-            {"type": "released_funds", "total_amount": 60000.00, "source_billing_document": null, "is_cash_advance": false},
-            {"type": "released_funds", "total_amount": 25000.00, "source_billing_document": null, "is_cash_advance": false},
-            {"type": "released_funds", "total_amount": 5361.98, "source_billing_document": "f1", "is_cash_advance": false}
+            {"type": "released_funds", "total_amount": 60000.00, "source_billing_document": null, "is_cash_advance": false, "bank_credit_kind": "manual", "bank_credit_drawn": true, "bank_refunded_client": false},
+            {"type": "released_funds", "total_amount": 25000.00, "source_billing_document": null, "is_cash_advance": false, "bank_credit_kind": "manual", "bank_credit_drawn": true, "bank_refunded_client": false},
+            {"type": "released_funds", "total_amount": 5361.98, "source_billing_document": "f1", "is_cash_advance": false, "bank_credit_kind": "client_payment", "bank_credit_drawn": false, "bank_refunded_client": false}
           ]
         },
         "billing_documents": {
@@ -101,12 +102,12 @@
           "f2": {"status": "sent", "total_ttc": 8800.00}
         }
       },
-      "expected": {"credit": 185000.00, "released": 90361.98, "client_paid": 5361.98, "remaining": 94638.02}
+      "expected": {"credit": 185000.00, "drawn": 85000.00, "client_paid": 5361.98, "client_paid_bank_refunded": 0.00, "remaining": 100000.00}
     },
     {
-      "id": "bank-credit-overdrawn-by-client-payments",
-      "rule": "bank_credit_remaining",
-      "title": "Two paid factures take the released total past the credit: what is left goes negative, it is not clamped",
+      "id": "bank-credit-overdrawn-by-ticked-client-payments",
+      "rule": "bank_credit_rule_a",
+      "title": "Two paid factures, both ticked 'Ngân hàng đã hoàn cho khách', take what was drawn past the credit: what is left goes negative, it is not clamped",
       "setup": {
         "project": {"name": "Golden – Căn hộ Ivry", "address": "8 avenue Danielle Casanova, 94200 Ivry-sur-Seine", "budget": 50000.00},
         "ledger": [
@@ -122,6 +123,7 @@
           {
             "key": "f1",
             "status": "paid",
+            "bank_refunded_client": true,
             "issue_date": "2026-09-10",
             "recipient_name": "Chị Claire Dubois",
             "items": [{"description": "Đợt 1: phá dỡ và xây thô", "quantity": "1", "unit_price": "12000", "vat_rate": "10"}]
@@ -129,6 +131,7 @@
           {
             "key": "f2",
             "status": "paid",
+            "bank_refunded_client": true,
             "issue_date": "2026-10-22",
             "recipient_name": "Chị Claire Dubois",
             "items": [{"description": "Đợt 2: điện nước", "quantity": "1", "unit_price": "8000", "vat_rate": "10"}]
@@ -139,10 +142,11 @@
         "project": {"budget": 50000.00},
         "invoices": {
           "funds_released_total": 52000.00,
+          "bank_credit_drawn_total": 52000.00,
           "rows": [
-            {"type": "released_funds", "total_amount": 30000.00, "source_billing_document": null, "is_cash_advance": false},
-            {"type": "released_funds", "total_amount": 13200.00, "source_billing_document": "f1", "is_cash_advance": false},
-            {"type": "released_funds", "total_amount": 8800.00, "source_billing_document": "f2", "is_cash_advance": false}
+            {"type": "released_funds", "total_amount": 30000.00, "source_billing_document": null, "is_cash_advance": false, "bank_credit_kind": "manual", "bank_credit_drawn": true, "bank_refunded_client": false},
+            {"type": "released_funds", "total_amount": 13200.00, "source_billing_document": "f1", "is_cash_advance": false, "bank_credit_kind": "client_payment", "bank_credit_drawn": true, "bank_refunded_client": true},
+            {"type": "released_funds", "total_amount": 8800.00, "source_billing_document": "f2", "is_cash_advance": false, "bank_credit_kind": "client_payment", "bank_credit_drawn": true, "bank_refunded_client": true}
           ]
         },
         "billing_documents": {
@@ -150,7 +154,77 @@
           "f2": {"status": "paid", "total_ttc": 8800.00}
         }
       },
-      "expected": {"credit": 50000.00, "released": 52000.00, "client_paid": 22000.00, "remaining": -2000.00}
+      "expected": {"credit": 50000.00, "drawn": 52000.00, "client_paid": 22000.00, "client_paid_bank_refunded": 22000.00, "remaining": -2000.00}
+    },
+    {
+      "id": "bank-credit-every-kind-one-client-payment-ticked",
+      "rule": "bank_credit_rule_a",
+      "title": "A manual release and a bank-refund release are deducted, a cash advance is not, and of two client payments only the ticked one is",
+      "setup": {
+        "project": {"name": "Golden – Nhà Vincennes", "address": "3 rue de Fontenay, 94300 Vincennes", "budget": 100000.00},
+        "ledger": [
+          {
+            "type": "released_funds",
+            "issue_date": "2026-07-10",
+            "recipient_name": "Ngân hàng",
+            "payment_method": "bank_transfer",
+            "items": [{"description": "Giải ngân đợt 1", "quantity": 1, "unit_price": 10000.00, "vat_rate": 0}]
+          },
+          {
+            "type": "released_funds",
+            "is_cash_advance": true,
+            "issue_date": "2026-07-20",
+            "recipient_name": "Anh Sơn",
+            "payment_method": "cash",
+            "items": [{"description": "Tạm ứng tiền mặt", "quantity": 1, "unit_price": 500.00, "vat_rate": 0}]
+          },
+          {
+            "type": "materials_services",
+            "bank_refund": true,
+            "issue_date": "2026-08-05",
+            "recipient_name": "Leroy Merlin",
+            "payment_method": "owner_pocket",
+            "items": [{"description": "Gạch lát nền", "quantity": 1, "unit_price": 1000.00, "vat_rate": 0}]
+          }
+        ],
+        "factures": [
+          {
+            "key": "f1",
+            "status": "paid",
+            "bank_refunded_client": true,
+            "issue_date": "2026-09-01",
+            "recipient_name": "Anh Pierre Martin",
+            "items": [{"description": "Đợt 1", "quantity": "1", "unit_price": "20000", "vat_rate": "0"}]
+          },
+          {
+            "key": "f2",
+            "status": "paid",
+            "issue_date": "2026-10-01",
+            "recipient_name": "Anh Pierre Martin",
+            "items": [{"description": "Đợt 2", "quantity": "1", "unit_price": "5000", "vat_rate": "0"}]
+          }
+        ]
+      },
+      "api": {
+        "project": {"budget": 100000.00},
+        "invoices": {
+          "funds_released_total": 36000.00,
+          "bank_credit_drawn_total": 31000.00,
+          "rows": [
+            {"type": "released_funds", "total_amount": 10000.00, "source_billing_document": null, "is_cash_advance": false, "bank_credit_kind": "manual", "bank_credit_drawn": true, "bank_refunded_client": false},
+            {"type": "released_funds", "total_amount": 500.00, "source_billing_document": null, "is_cash_advance": true, "bank_credit_kind": null, "bank_credit_drawn": false, "bank_refunded_client": false},
+            {"type": "materials_services", "total_amount": 1000.00, "source_billing_document": null, "is_cash_advance": false, "bank_credit_kind": null, "bank_credit_drawn": false, "bank_refunded_client": false},
+            {"type": "released_funds", "total_amount": 1000.00, "source_billing_document": null, "is_cash_advance": false, "bank_credit_kind": "bank_refund", "bank_credit_drawn": true, "bank_refunded_client": false},
+            {"type": "released_funds", "total_amount": 20000.00, "source_billing_document": "f1", "is_cash_advance": false, "bank_credit_kind": "client_payment", "bank_credit_drawn": true, "bank_refunded_client": true},
+            {"type": "released_funds", "total_amount": 5000.00, "source_billing_document": "f2", "is_cash_advance": false, "bank_credit_kind": "client_payment", "bank_credit_drawn": false, "bank_refunded_client": false}
+          ]
+        },
+        "billing_documents": {
+          "f1": {"status": "paid", "total_ttc": 20000.00},
+          "f2": {"status": "paid", "total_ttc": 5000.00}
+        }
+      },
+      "expected": {"credit": 100000.00, "drawn": 31000.00, "client_paid": 25000.00, "client_paid_bank_refunded": 20000.00, "remaining": 69000.00}
     },
     {
       "id": "budget-remaining-counts-every-purse",

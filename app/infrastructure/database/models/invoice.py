@@ -150,6 +150,17 @@ class InvoiceModel(Base):
     # later needs no ALTER TYPE. Applies to every invoice type; purely visual.
     highlight_color = Column(String(20), nullable=True)
 
+    # Tick "Ngân hàng đã hoàn cho khách" on a client payment (the automatic release of a
+    # paid facture): when and by whom. NULL = not ticked; existing rows are not ticked.
+    # Only valid on client-payment rows (enforced at the application layer). The
+    # bank-credit figure "Chưa giải ngân" deducts a client payment only once ticked.
+    bank_refunded_client_at = Column(DateTime(timezone=True), nullable=True)
+    bank_refunded_client_by = Column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_invoices_bank_refunded_client_by"),
+        nullable=True,
+    )
+
     project = relationship("ProjectModel", foreign_keys=[project_id])
     creator = relationship("UserModel", foreign_keys=[created_by])
     payment_method = relationship("PaymentMethodModel", foreign_keys=[payment_method_id])

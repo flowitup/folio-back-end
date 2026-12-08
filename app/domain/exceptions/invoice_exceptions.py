@@ -76,3 +76,10 @@ class WorkerNotInProjectError(InvalidInvoiceDataError):
     """
 
     pass
+
+
+class NotAClientPaymentError(InvalidInvoiceDataError):
+    """Raised when the tick "Ngân hàng đã hoàn cho khách" targets a row that is not a
+    client payment (the automatic release of a paid facture)."""
+
+    pass

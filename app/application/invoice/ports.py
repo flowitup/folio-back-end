@@ -8,6 +8,7 @@ from typing import BinaryIO, List, Optional, Protocol
 from uuid import UUID
 
 from app.domain.entities.invoice import Invoice, InvoiceType
+from app.domain.invoice.bank_credit import BankCreditSums, sum_bank_credit
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,14 @@ class IInvoiceRepository(ABC):
 
     @abstractmethod
     def find_by_id(self, invoice_id: UUID) -> Optional[Invoice]: ...
+
+    def sum_bank_credit(self, project_id: UUID) -> BankCreditSums:
+        """The project's releases added up by bank-credit kind (rule A, owner 2026-12-08).
+
+        One read of the project's released_funds rows; the rule itself is the entity's
+        (``Invoice.counts_against_bank_credit``), so totals and per-row flags agree.
+        """
+        return sum_bank_credit(self.list_by_project(project_id, InvoiceType.RELEASED_FUNDS))
 
     def find_by_id_for_update(self, invoice_id: UUID) -> Optional[Invoice]:
         """find_by_id holding a row lock until the transaction ends.

@@ -9,7 +9,9 @@ answers with the rule written out below in plain Decimal arithmetic.
 The web (Vitest) and mobile (Jest) apps are to replay the same file through their own
 helpers in a later wave, so that the three layers cannot drift apart unnoticed; that replay
 is not wired yet (README, "Money golden cases"). Only decided rules belong in the file:
-refund totals are an open owner question and stay out. The project-level ``labor_unpaid``
+refund totals are an open owner question and stay out. The bank credit follows rule A
+(owner card option A, 2026-12-08, S3-BE-6): a client payment counts against the credit only
+once ticked "Ngân hàng đã hoàn cho khách"; the rule of 2026-11-24 is gone. The project-level ``labor_unpaid``
 adds up the months still owed (owner, Part B line 7, 2026-12-08, T-03); the same answer says
 a payment without a service month settles no month, which ``test_project_spent_breakdown.py``
 covers (no golden case yet).
@@ -192,7 +194,16 @@ def build_case(world: Json, case: Json) -> Json:
             body["worker_id"] = workers[row["worker"]]
         if "service_month" in row:
             body["service_month"] = f"{row['service_month']}-01"
-        api.call("POST", f"/api/v1/projects/{pid}/invoices", body, expect=201)
+        if row.get("is_cash_advance"):
+            body["is_cash_advance"] = True
+        created = api.call("POST", f"/api/v1/projects/{pid}/invoices", body, expect=201)
+        if row.get("bank_refund"):
+            # The expense is marked refunded by the bank: the API books its bank-refund release.
+            api.call(
+                "PATCH",
+                f"/api/v1/billing/materials-expenses/{created['id']}",
+                {"refundable_status": "refunded", "refunded_by": "bank"},
+            )
 
     factures: dict[str, str] = {}
     for facture in setup.get("factures", []):
@@ -213,6 +224,15 @@ def build_case(world: Json, case: Json) -> Json:
         for status in steps:
             api.call("PATCH", f"/api/v1/billing-documents/{created['id']}/status", {"new_status": status})
         factures[facture["key"]] = created["id"]
+        if facture.get("bank_refunded_client"):
+            # Tick "Ngân hàng đã hoàn cho khách" on the facture's client-payment row.
+            rows = api.call("GET", f"/api/v1/projects/{pid}/invoices")["invoices"]
+            (row,) = [r for r in rows if r["source_billing_document_id"] == created["id"]]
+            api.call(
+                "PATCH",
+                f"/api/v1/projects/{pid}/invoices/{row['id']}/bank-refunded-client",
+                {"refunded": True},
+            )
 
     return {"project": pid, "workers": workers, "factures": factures}
 
@@ -230,6 +250,9 @@ _ROW_FIELDS: dict[str, Callable[[Json, Json], Any]] = {
     "is_cash_advance": lambda row, ids: bool(row["is_cash_advance"]),
     "paid_by_company": lambda row, ids: bool(row["paid_by_company"]),
     "paid_by_personal": lambda row, ids: bool(row["paid_by_personal"]),
+    "bank_credit_kind": lambda row, ids: row["bank_credit_kind"],
+    "bank_credit_drawn": lambda row, ids: bool(row["bank_credit_drawn"]),
+    "bank_refunded_client": lambda row, ids: row["bank_refunded_client_at"] is not None,
 }
 
 
@@ -335,18 +358,39 @@ def read_answers(world: Json, built: Json, want: Json) -> Json:
 # ---------------------------------------------------------------------------
 
 
-def bank_credit_remaining(api: Json) -> Json:
-    """Owner, 2026-11-24: credit − every release, the 'Khách đã trả' rows of paid factures included."""
+def bank_credit_rule_a(api: Json) -> Json:
+    """Owner, card option A (2026-12-08): credit − manual − bank-refund − ticked client payments.
+
+    A client payment (the 'Khách đã trả' row of a paid facture) counts only once ticked
+    "Ngân hàng đã hoàn cho khách"; a cash advance is not a release. The API's
+    bank_credit_drawn_total and its per-row bank_credit_drawn must say exactly that.
+    """
     credit = api["project"]["budget"]
-    releases = [r for r in api["invoices"]["rows"] if r["type"] == "released_funds" and not r["is_cash_advance"]]
-    released = api["invoices"]["funds_released_total"]
-    # The API's released total is every release row: the client-payment rows are in it.
-    assert released == sum((r["total_amount"] for r in releases), ZERO)
-    client_paid = sum((r["total_amount"] for r in releases if r["source_billing_document"]), ZERO)
+    rows = api["invoices"]["rows"]
+    releases = [r for r in rows if r["type"] == "released_funds" and not r["is_cash_advance"]]
+    # funds_released_total (the purses) does not change: still every release row.
+    assert api["invoices"]["funds_released_total"] == sum((r["total_amount"] for r in releases), ZERO)
+    for r in rows:
+        if r["type"] != "released_funds" or r["is_cash_advance"]:
+            assert r["bank_credit_kind"] is None and not r["bank_credit_drawn"], r
+            continue
+        kind = "client_payment" if r["source_billing_document"] else r["bank_credit_kind"]
+        assert r["bank_credit_kind"] == kind, r
+        assert r["bank_credit_drawn"] == (kind != "client_payment" or r["bank_refunded_client"]), r
+    drawn = sum((r["total_amount"] for r in releases if r["bank_credit_drawn"]), ZERO)
+    assert api["invoices"]["bank_credit_drawn_total"] == drawn
+    clients = [r for r in releases if r["source_billing_document"]]
+    client_paid = sum((r["total_amount"] for r in clients), ZERO)
     # A 'Khách đã trả' row is the paid facture's TTC, and only a paid facture books one.
     docs = api.get("billing_documents", {})
     assert client_paid == sum((d["total_ttc"] for d in docs.values() if d["status"] == "paid"), ZERO)
-    return {"credit": credit, "released": released, "client_paid": client_paid, "remaining": credit - released}
+    return {
+        "credit": credit,
+        "drawn": drawn,
+        "client_paid": client_paid,
+        "client_paid_bank_refunded": sum((r["total_amount"] for r in clients if r["bank_refunded_client"]), ZERO),
+        "remaining": credit - drawn,
+    }
 
 
 def budget_remaining(api: Json) -> Json:
@@ -427,7 +471,7 @@ def wages_owed_list(api: Json) -> Json:
 
 
 RULES: dict[str, Callable[[Json], Json]] = {
-    "bank_credit_remaining": bank_credit_remaining,
+    "bank_credit_rule_a": bank_credit_rule_a,
     "budget_remaining": budget_remaining,
     "wages_month_by_month": wages_month_by_month,
     "wages_owed_list": wages_owed_list,
@@ -445,7 +489,11 @@ def test_the_file_holds_decided_rules_only() -> None:
     assert len({c["id"] for c in CASES}) == len(CASES)
     for case in CASES:
         text = json.dumps(case)
-        for disputed in ("refundable", "refunded_by", 'is_cash_advance": true'):
+        # Cash advances are decided for the bank figure (not releases, owner 2026-12-08).
+        disputed_here = ("refundable", "refunded_by") + (
+            () if case["rule"] == "bank_credit_rule_a" else ('is_cash_advance": true', '"bank_refund": true')
+        )
+        for disputed in disputed_here:
             assert disputed not in text, f"{case['id']} touches an open question ({disputed})"
         for row in case["setup"].get("ledger", []):
             if row["type"] == "labor":

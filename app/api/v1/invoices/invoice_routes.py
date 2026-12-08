@@ -2,7 +2,7 @@
 
 import dataclasses
 from datetime import datetime
-from typing import Tuple
+from typing import Any, Tuple
 from uuid import UUID
 
 from flask import Response, jsonify, request
@@ -14,6 +14,7 @@ from app.api._helpers.validation_error import validation_error_response
 from app.api.v1._company_activity import notify_admins
 from app.api.openapi import openapi_doc
 from app.api.v1.invoices import invoice_bp
+from app.api.v1.invoices.bank_credit_fields import bank_credit_meta, enrich_bank_refunded_client_by_name
 from app.api.v1.invoices.schemas import (
     CreateInvoiceSchema,
     LaborPaymentsSummarySchema,
@@ -34,7 +35,7 @@ from app.application.invoice import (
     ListInvoicesRequest,
     UpdateInvoiceRequest,
 )
-from app.application.invoice.dtos import money
+from app.application.invoice.dtos import InvoiceResponse, money
 from app.application.invoice.get_labor_payments_summary_usecase import GetLaborPaymentsSummaryRequest
 from app.domain.companies.exceptions import ForbiddenCompanyError
 from app.domain.entities.invoice import InvoiceType
@@ -372,6 +373,8 @@ def list_invoices(project_id: str):
         # released totals above and of company_spent_total; the FE adds it to the company
         # purse's spend and labels it "incl. X cash advance".
         company_cash_advanced_total = money(company_cash_advanced_raw)
+        # Bank credit, rule A (S3-BE-6): what counts against the credit, by kind.
+        bank_credit = bank_credit_meta(container.invoice_repository.sum_bank_credit(project_uuid))
     else:
         # Without project:view_budget the scan is skipped entirely — the caller
         # gets zeros, not a narrowed figure they could difference against spend.
@@ -379,6 +382,7 @@ def list_invoices(project_id: str):
         funds_released_company_total = 0.0
         funds_released_personal_total = 0.0
         company_cash_advanced_total = 0.0
+        bank_credit = bank_credit_meta(None)
 
     company_spent_raw, personal_spent_raw = container.invoice_repository.sum_spent_split(project_uuid)
     company_spent_total = money(company_spent_raw)
@@ -455,6 +459,9 @@ def list_invoices(project_id: str):
     for d, r in zip(invoice_dicts, results):
         d["paid_with_returns"] = applied_summaries.get(UUID(r.id), [])
 
+    # Who ticked "Ngân hàng đã hoàn cho khách" (one query for the page).
+    enrich_bank_refunded_client_by_name(invoice_dicts)
+
     if scope.restricted:
         return jsonify(_restricted_invoice_list(project_id, invoice_dicts))
     return jsonify(
@@ -467,6 +474,7 @@ def list_invoices(project_id: str):
             "funds_released_personal_total": funds_released_personal_total,
             "personal_spent_total": personal_spent_total,
             "company_cash_advanced_total": company_cash_advanced_total,
+            **bank_credit,
             "company_name": company_name,
             "restricted": False,
         }
@@ -496,6 +504,7 @@ def _restricted_invoice_list(project_id: str, invoice_dicts: list) -> dict:
         body["funds_released_company_total"] = money(company_raw)
         body["funds_released_personal_total"] = money(personal_raw)
         body["company_cash_advanced_total"] = money(cash_raw)
+        body.update(bank_credit_meta(get_container().invoice_repository.sum_bank_credit(UUID(project_id))))
     return body
 
 
@@ -510,6 +519,7 @@ def _empty_invoice_list() -> dict:
         "funds_released_personal_total": 0.0,
         "personal_spent_total": 0.0,
         "company_cash_advanced_total": 0.0,
+        **bank_credit_meta(None),
         "company_name": None,
     }
 
@@ -725,6 +735,11 @@ def get_invoice(project_id: str, invoice_id: str):
     if result.type == InvoiceType.RELEASED_FUNDS.value and not caller_sees_budget(project_id):
         return _error_response("NotFound", f"Invoice {invoice_id} not found", 404)
 
+    return jsonify(invoice_detail_body(project_id, result))
+
+
+def invoice_detail_body(project_id: str, result: InvoiceResponse) -> dict[str, Any]:
+    """One invoice as the detail route answers it (also the tick route's answer, S3-BE-6)."""
     project_uuid = UUID(project_id)
     company_pm_id_strs = {str(uid) for uid in _get_company_payment_method_ids(project_uuid)}
     personal_pm_id_strs = {str(uid) for uid in _get_personal_payment_method_ids(project_uuid)}
@@ -735,7 +750,8 @@ def get_invoice(project_id: str, invoice_id: str):
     _enrich_applied_to_invoice_number(d, result.applied_to_invoice_id)
     _enrich_paid_with_returns(d, result.id)
     _enrich_has_bank_refund(d, result.id, result.type)
-    return jsonify(d)
+    enrich_bank_refunded_client_by_name([d])
+    return d
 
 
 @invoice_bp.route("/projects/<project_id>/invoices/<invoice_id>", methods=["PUT"])

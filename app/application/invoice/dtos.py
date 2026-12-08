@@ -1,6 +1,7 @@
 """Shared response DTOs for the invoice application layer."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Optional
 
@@ -10,6 +11,15 @@ from app.domain.entities.invoice import Invoice
 def _isoformat_or_none(value: object) -> Optional[str]:
     """Render a date-like value as an ISO string, or None if unset."""
     return value.isoformat() if value is not None else None
+
+
+def _utc_isoformat_or_none(value: Optional[datetime]) -> Optional[str]:
+    """An aware UTC ISO 8601 string; a naive value (SQLite) is taken as UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
 
 
 def money(value: Decimal) -> float:
@@ -81,6 +91,17 @@ class InvoiceResponse:
     is_cash_advance: bool = False
     # Optional row-highlight color — one of the fixed palette, or null (no highlight).
     highlight_color: Optional[str] = None
+    # Bank credit, rule A (owner card option A, 2026-12-08). bank_credit_kind is
+    # 'manual' | 'bank_refund' | 'client_payment' on releases that are not cash
+    # advances, else None; bank_credit_drawn says whether the row lowers
+    # "Chưa giải ngân" (one bar segment per drawn row). Clients never rebuild the rule.
+    bank_credit_kind: Optional[str] = None
+    bank_credit_drawn: bool = False
+    # Tick "Ngân hàng đã hoàn cho khách" (client payments only): ISO 8601 UTC time,
+    # user id, and that user's name (enriched by the route; None here).
+    bank_refunded_client_at: Optional[str] = None
+    bank_refunded_client_by: Optional[str] = None
+    bank_refunded_client_by_name: Optional[str] = None
 
     @classmethod
     def from_entity(cls, inv: Invoice) -> "InvoiceResponse":
@@ -126,4 +147,10 @@ class InvoiceResponse:
             worker_id=str(inv.worker_id) if inv.worker_id is not None else None,
             is_cash_advance=inv.is_cash_advance,
             highlight_color=inv.highlight_color,
+            bank_credit_kind=inv.bank_credit_kind.value if inv.bank_credit_kind is not None else None,
+            bank_credit_drawn=inv.counts_against_bank_credit,
+            bank_refunded_client_at=_utc_isoformat_or_none(inv.bank_refunded_client_at),
+            bank_refunded_client_by=(
+                str(inv.bank_refunded_client_by) if inv.bank_refunded_client_by is not None else None
+            ),
         )
