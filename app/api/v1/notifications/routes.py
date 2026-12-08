@@ -16,6 +16,7 @@ from app.api.openapi import openapi_doc
 from app.api.v1.notifications import notifications_bp
 from app.api.v1.notifications.schemas import (
     NotificationPreferencesResponse,
+    NotificationsQuery,
     UpdateNotificationPreferencesRequest,
 )
 from app.application.notes.exceptions import NoteNotFoundError
@@ -37,6 +38,7 @@ def _err(code: int, error: str, message: str) -> tuple[Response, int]:
 @notifications_bp.get("/notifications")
 @jwt_required()  # type: ignore[untyped-decorator]
 @limiter.limit("120 per minute", key_func=jwt_user_key)
+@openapi_doc(query=NotificationsQuery, tags=["notifications"])
 def list_notifications() -> Any:
     """Lazy-compute the current user's notifications. Hard cap: 100 per kind.
 

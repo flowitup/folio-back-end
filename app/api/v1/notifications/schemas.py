@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict
+
+
+class NotificationsQuery(BaseModel):
+    """`?locale=` of GET /notifications (documentation only): the language of the activity
+    feed's texts (``events``). Absent or any other value reads Vietnamese."""
+
+    locale: Literal["vi", "fr", "en"] = "vi"
 
 
 class NotificationPreferencesResponse(BaseModel):

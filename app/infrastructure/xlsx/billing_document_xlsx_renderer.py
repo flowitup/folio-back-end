@@ -121,6 +121,22 @@ def _fit_row_height(ws, row: int, text: str, width: float) -> None:
         ws.row_dimensions[row].height = _ROW_HEIGHT * lines
 
 
+# A legal line (S3-BE-3) is 7-pt text in a row merged A..L. Column widths count 11-pt
+# characters, so the row holds about 11/7 as many 7-pt ones; 0.8 keeps a margin for wide
+# letters, so a row is a little too tall rather than cut. One 7-pt line needs 10 points.
+_SMALL_FONT_SIZE = 7
+_WIDTH_A_TO_L_SMALL = sum(COL_WIDTHS.values()) * 11 / _SMALL_FONT_SIZE * 0.8
+_SMALL_ROW_HEIGHT = 10
+
+
+def _fit_small_row_height(ws, row: int, text: str) -> None:
+    """Height of a legal line's row, from its length: Excel shows only the first line of a merged
+    row it was not told to grow, so a 300-character line lost its end (TL should-fix, wave 5)."""
+    lines = _wrapped_lines(text, _WIDTH_A_TO_L_SMALL)
+    if lines > 1:
+        ws.row_dimensions[row].height = max(_ROW_HEIGHT, _SMALL_ROW_HEIGHT * lines)
+
+
 def _text_cell(ws, row: int, column: int, value: str):
     """Write user text as text: openpyxl stores a string starting with '=' as a formula."""
     return safe_cell(ws, row, column, value)
@@ -473,9 +489,10 @@ class OpenpyxlBillingDocumentXlsxRenderer:
         # ---- 13b. The company's legal lines, copied at creation (S3-BE-3) ---
         # One small-font row each (merged A..L), in the registry's order, as on the PDF.
         for line in printed_lines(doc.issuer_legal_mentions, doc.kind):
-            ws.cell(row=footer_anchor, column=1, value=line).font = _font(7)
+            ws.cell(row=footer_anchor, column=1, value=line).font = _font(_SMALL_FONT_SIZE)
             ws.cell(row=footer_anchor, column=1).alignment = _align("left", "top", wrap=True)
             ws.merge_cells(start_row=footer_anchor, start_column=1, end_row=footer_anchor, end_column=12)
+            _fit_small_row_height(ws, footer_anchor, line)
             footer_anchor += 1
 
         # ---- 14. Late-payment legal note (factures only) ------------------

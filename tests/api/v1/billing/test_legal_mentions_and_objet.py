@@ -556,7 +556,34 @@ def test_long_values_and_five_free_lines_still_lay_out(inv_client, admin_token, 
     assert "Ligne libre 4" in joined
     cells = _xlsx_values(inv_client, admin_token, facture["id"])
     assert any(c.startswith("Ligne libre 4") for c in cells)
+    # Excel never grows a merged row: each long line's row is sized for its wrapped lines (TL should-fix,
+    # wave 5). 294 to 300 characters of 7-pt text over A..L wrap to 3 lines of about 140 at most.
+    heights = _xlsx_legal_line_heights(inv_client, admin_token, facture["id"])
+    assert len(heights) == 14 + 5  # 9 keys print on both, 5 on the facture only, then the five free lines
+    assert all(height is not None and height >= 30 for height in heights.values()), heights
     _set_mentions(inv_client, admin_token, invitation_app, {})
+
+
+def _xlsx_legal_line_heights(inv_client, token, doc_id) -> dict[str, object]:
+    """Text -> row height (None = Excel's default) of the small-font legal lines in column A."""
+    resp = inv_client.get(f"/api/v1/billing-documents/{doc_id}/xlsx", headers=_auth(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    ws = load_workbook(BytesIO(resp.data)).worksheets[0]
+    return {
+        str(row[0].value): ws.row_dimensions[row[0].row].height
+        for row in ws.iter_rows(min_col=1, max_col=1)
+        if row[0].value is not None
+        and row[0].font.sz == 7
+        and not _plain(str(row[0].value)).startswith(BUILT_IN_NOTE_START)
+    }
+
+
+def test_a_short_legal_line_keeps_the_default_row_height(inv_client, admin_token, invitation_app, sites):
+    _set_mentions(inv_client, admin_token, invitation_app, {"escompte": "néant"})
+    facture = _create(inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"])
+    assert _xlsx_legal_line_heights(inv_client, admin_token, facture["id"]) == {
+        "Escompte pour paiement anticipé : néant": None
+    }
 
 
 # ---------------------------------------------------------------------------
