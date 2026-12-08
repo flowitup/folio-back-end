@@ -8,7 +8,8 @@ else only the documents they own — the same rule as opening one document.
 
 from __future__ import annotations
 
-from typing import Optional
+from datetime import date
+from typing import Callable, Optional
 from uuid import UUID
 
 from app.application.billing._helpers import _assert_billing_doc_access
@@ -21,6 +22,7 @@ from app.application.billing.ports import (
 )
 from app.domain.billing.exceptions import ForbiddenBillingDocumentError
 from app.domain.companies.roles import CompanyRole
+from app.domain.time import business_today
 from app.domain.billing.receivables import not_yet_invoiced_parts
 
 
@@ -37,10 +39,12 @@ class ListProjectBillingDocumentsUseCase:
         doc_repo: BillingDocumentRepositoryPort,
         project_repo: ProjectReadPort,
         access_repo: Optional[UserCompanyAccessRepositoryPort] = None,
+        today: Callable[[], date] = business_today,
     ) -> None:
         self._doc_repo = doc_repo
         self._project_repo = project_repo
         self._access_repo = access_repo
+        self._today = today
 
     def execute(
         self,
@@ -66,8 +70,9 @@ class ListProjectBillingDocumentsUseCase:
         all_docs = self._doc_repo.list_by_project(project_id)
         docs = all_docs if is_platform_ops else [d for d in all_docs if self._can_open(d, user_id)]
         shows_receivables = is_platform_ops or self._is_company_admin(project_id, user_id)
+        today = self._today()
         return ProjectBillingDocumentList(
-            documents=[ProjectBillingDocumentSummary.from_entity(d) for d in docs],
+            documents=[ProjectBillingDocumentSummary.from_entity(d, today) for d in docs],
             shows_receivables=shows_receivables,
             not_yet_invoiced=not_yet_invoiced_parts(all_docs) if shows_receivables else None,
         )

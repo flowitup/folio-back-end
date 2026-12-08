@@ -87,9 +87,9 @@ def site():
     return SimpleNamespace(project=project, docs=docs, access=access, admin=admin, manager=manager, member=member)
 
 
-def _usecase(site, docs=None):
+def _usecase(site, docs=None, today=date(2026, 12, 8)):
     return ListProjectBillingDocumentsUseCase(
-        _Docs(site.docs if docs is None else docs), _Projects(site.project), site.access
+        _Docs(site.docs if docs is None else docs), _Projects(site.project), site.access, today=lambda: today
     )
 
 
@@ -159,3 +159,21 @@ def test_each_item_carries_the_facture_due_date(site):
 
 def test_execute_still_returns_the_plain_list(site):
     assert [d.document_number for d in _usecase(site).execute(site.project.id, site.manager)] == ["FAC-2"]
+
+
+def test_each_item_carries_the_server_overdue_days(site):
+    """Rule B12 on the business day: FAC-2 (sent, due 01/01/2027) is 9 days late on 10/01/2027;
+    paid, cancelled factures and devis are never overdue."""
+    late = {
+        d.document_number: d.overdue_days
+        for d in _usecase(site, today=date(2027, 1, 10)).execute_list(site.project.id, site.admin).documents
+    }
+    assert late == {"DEV-1": None, "DEV-2": None, "DEV-3": None, "FAC-1": None, "FAC-2": 9, "FAC-3": None}
+
+
+def test_not_overdue_on_or_before_the_due_date(site):
+    for day in (date(2026, 12, 8), date(2027, 1, 1)):
+        docs = {
+            d.document_number: d for d in _usecase(site, today=day).execute_list(site.project.id, site.admin).documents
+        }
+        assert docs["FAC-2"].overdue_days is None

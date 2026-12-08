@@ -18,6 +18,7 @@ from uuid import UUID
 from app.domain.billing.document import BillingDocument
 from app.domain.billing.enums import BillingDocumentKind, BillingDocumentStatus
 from app.domain.billing.receivables import NotYetInvoiced
+from app.domain.billing.receivables import overdue_days as _overdue_days
 from app.domain.billing.template import BillingDocumentTemplate
 
 # ---------------------------------------------------------------------------
@@ -422,10 +423,13 @@ class ProjectBillingDocumentSummary:
     # S3-BE-11 wave 2: the facture's due date (block 2 "hạn 01/01/2027"); None for a devis
     # or a facture without one.
     payment_due_date: Optional[date] = None
+    # Whole days past that date of an unpaid facture on the business day (rule B12, the
+    # company overview's ``client_owed.overdue``); None when not overdue or without a day.
+    overdue_days: Optional[int] = None
 
     @staticmethod
-    def from_entity(doc: BillingDocument) -> "ProjectBillingDocumentSummary":
-        """Build summary DTO from a domain entity."""
+    def from_entity(doc: BillingDocument, today: Optional[date] = None) -> "ProjectBillingDocumentSummary":
+        """Build summary DTO from a domain entity; ``today`` (business day) gives ``overdue_days``."""
         return ProjectBillingDocumentSummary(
             id=doc.id,
             kind=doc.kind.value,
@@ -436,6 +440,9 @@ class ProjectBillingDocumentSummary:
             total_ht=float(doc.total_ht),
             total_ttc=float(doc.total_ttc),
             payment_due_date=doc.payment_due_date,
+            overdue_days=(
+                _overdue_days(doc.kind, doc.status, doc.payment_due_date, today) if today is not None else None
+            ),
         )
 
 

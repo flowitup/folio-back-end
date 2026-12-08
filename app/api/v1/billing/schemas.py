@@ -254,6 +254,14 @@ class ProjectBillingDocumentItemSchema(BaseModel):
     payment_due_date: Optional[str] = Field(
         None, description="The facture's due date; null for a devis or without one."
     )
+    overdue_days: Optional[int] = Field(
+        None,
+        description=(
+            "Whole days past the due date of an unpaid facture (sent or overdue) on the business day "
+            "(Europe/Paris), the rule of the company overview's client_owed.overdue; null when not overdue. "
+            "Clients print it and never compare the date with their own clock."
+        ),
+    )
 
 
 class NotYetInvoicedSchema(BaseModel):

@@ -78,6 +78,8 @@ def test_admin_reads_q3_and_due_dates_member_gets_no_q3(
     items = {d["id"]: d for d in as_admin["billing_documents"]}
     assert items[facture]["payment_due_date"] == "2026-12-31"
     assert items[devis]["payment_due_date"] is None
+    # A draft facture and a devis are never overdue (rule B12); the key is on every item.
+    assert items[facture]["overdue_days"] is None and items[devis]["overdue_days"] is None
 
     as_member = inv_client.get(url, headers=_auth(member_token))
     assert as_member.status_code == 200, as_member.get_data(as_text=True)
@@ -105,4 +107,4 @@ def test_the_list_answer_is_in_the_openapi_document(inv_client):
     assert ref.endswith("/ProjectBillingDocumentListResponse")
     components = doc["components"]["schemas"]
     assert set(components["NotYetInvoicedSchema"]["properties"]) == {"accepted_total", "invoiced_total", "amount"}
-    assert "payment_due_date" in components["ProjectBillingDocumentItemSchema"]["properties"]
+    assert {"payment_due_date", "overdue_days"} <= set(components["ProjectBillingDocumentItemSchema"]["properties"])

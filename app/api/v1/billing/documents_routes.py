@@ -794,6 +794,7 @@ def _summary_to_json(s) -> dict:
         "total_ht": s.total_ht,
         "total_ttc": s.total_ttc,
         "payment_due_date": s.payment_due_date.isoformat() if s.payment_due_date else None,
+        "overdue_days": s.overdue_days,
     }
 
 
