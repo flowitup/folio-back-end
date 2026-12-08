@@ -217,3 +217,31 @@ def test_as_of_is_the_business_day_the_steps_and_overdue_days_are_read_on(site):
 def test_no_as_of_for_a_manager_or_member(site):
     assert _usecase(site).execute_list(site.project.id, site.manager).as_of is None
     assert _usecase(site).execute_list(site.project.id, site.member).as_of is None
+
+
+def test_one_day_per_request_at_23_30_utc_is_the_paris_day(site):
+    """PO W3-9 (4), TL 23:49Z: at 23:30Z on 08/12/2026 it is already 09/12/2026 in Paris. The
+    one business day read for the request gives as_of, each item's overdue_days and the step."""
+    from datetime import datetime, timezone
+
+    from app.domain.time import business_today
+
+    late_evening = datetime(2026, 12, 8, 23, 30, tzinfo=timezone.utc)
+    due_on_the_8th = [d for d in site.docs if d.document_number != "FAC-2"] + [
+        make_doc(
+            site.manager,
+            FACTURE,
+            S.SENT,
+            "FAC-2",
+            items=_ttc("57933.64"),
+            company_id=site.project.company_id,
+            payment_due_date=date(2026, 12, 8),
+        )
+    ]
+    uc = ListProjectBillingDocumentsUseCase(
+        _Docs(due_on_the_8th), _Projects(site.project), site.access, today=lambda: business_today(late_evening)
+    )
+    result = uc.execute_list(site.project.id, site.admin)
+    assert result.as_of == date(2026, 12, 9)
+    assert {d.document_number: d.overdue_days for d in result.documents}["FAC-2"] == 1
+    assert _steps(result.summary)["overdue"] == ("57933.64", 1)

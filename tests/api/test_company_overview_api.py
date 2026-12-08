@@ -219,3 +219,15 @@ def test_when_no_site_can_be_computed_the_answer_is_503(overview_app, monkeypatc
     resp = _get(overview_app, "ov_admin@test.com", overview_app._company_id)
     assert resp.status_code == 503, resp.get_data(as_text=True)
     assert resp.get_json()["error"] == "ServiceUnavailable"
+
+
+def test_w3_1c_sites_without_a_budget_are_the_difference_of_two_whole_counts(overview_app):
+    """po.md §11.5 W3-1c, TL 23:49Z: {k} = site_count − budgeted_site_count, two whole numbers of
+    one object counted in one pass (Cuc has no budget); no third count is served."""
+    body = _get(overview_app, "ov_admin@test.com", overview_app._company_id).get_json()
+    budget = body["totals"]["budget"]
+    n, b = budget["site_count"], budget["budgeted_site_count"]
+    assert type(n) is int and type(b) is int and 0 <= b <= n
+    assert n == body["site_count"] == len(body["sites"])
+    assert n - b == 1 == sum(1 for s in body["sites"] if s["budget"]["total"] is None)
+    assert not any("unbudgeted" in key or "without" in key for key in budget)

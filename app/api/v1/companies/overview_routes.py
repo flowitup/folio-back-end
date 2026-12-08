@@ -28,7 +28,7 @@ from uuid import UUID
 
 from flask import jsonify
 from flask_jwt_extended import jwt_required
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.openapi import openapi_doc
 from app.api.v1.companies import companies_bp
@@ -120,7 +120,14 @@ class OverviewTotalsBudget(BaseModel):
     remaining: str
     used_pct: Optional[float]
     site_count: int
-    budgeted_site_count: int
+    budgeted_site_count: int = Field(
+        ...,
+        description=(
+            "The sites with a budget (a site has a budget when its budget is set and above 0), counted in "
+            "the same pass as site_count, so 0 <= budgeted_site_count <= site_count. The sites without a "
+            "budget are site_count - budgeted_site_count (po.md W3-1c {k}); no third count is served."
+        ),
+    )
 
 
 class OverviewTotalsClientOwed(BaseModel):
