@@ -11,6 +11,7 @@ test numbers the QA brief asks for (login code 424242 on the local stack only).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 
 TODAY = date(2026, 12, 8)
@@ -466,6 +467,70 @@ RATE_CHANGES_A = [
     ("Kévin Robin", date(2026, 10, 1), 125),
     ("Đặng Quang Vinh", date(2026, 9, 15), 180),  # backdated raise agreed at hiring
     ("Phạm Đức Long", date(2026, 11, 1), 160),
+]
+
+# One worker paid more than he earned in a month, next to a month left unpaid, on one site:
+# the case behind the owner's wages rule (2026-10-18: each month stands alone, an overpaid
+# month is not netted against an unpaid one). October is fully paid by the seed's own pay
+# run; the cash advance below comes on top of it. November on that site stays unpaid (the
+# seed's November roll for him): the seed checks both before adding anything.
+
+
+@dataclass(frozen=True)
+class OverpaidMonth:
+    site: str
+    worker: str
+    month: tuple[int, int]  # (year, month) paid more than earned
+    unpaid_month: tuple[int, int]  # (year, month) earned and not paid
+    advance: float
+    advance_day: date
+    description: str
+    note: str  # str.format(advance=..., salary=...)
+    unpaid_note: str
+
+
+OVERPAID_MONTH_A = OverpaidMonth(
+    site="vitry",
+    worker="Hoàng Văn Sơn",
+    month=(2026, 10),
+    unpaid_month=(2026, 11),
+    advance=500.0,
+    advance_day=date(2026, 10, 16),
+    description="Ứng lương tháng 10/2026 (tiền mặt, gửi về quê)",
+    note=(
+        "Ứng {advance:.0f} € tiền mặt ngày 16/10, lương tháng 10 vẫn chuyển đủ {salary:.0f} € "
+        "→ tháng 10 trả dư {advance:.0f} €."
+    ),
+    unpaid_note="Tháng 11 ở Vitry (2–13/11) chưa trả — chờ client chuyển tiền đợt tới.",
+)
+
+# Several photos taken on the same day (an end-of-day progress round), so the photo grids
+# show full rows instead of one picture per date. (site, persona, day, [(hour, minute, caption)])
+SAME_DAY_PHOTOS: list[tuple[str, str, date, list[tuple[int, int, str]]]] = [
+    (
+        "vitry",
+        "manager",
+        date(2026, 12, 3),
+        [
+            # The day the living room is tiled (the Vitry chat photo "Phòng khách đang lát gạch").
+            (16, 2, "Phòng khách: lát xong 40 m² gạch"),
+            (16, 4, "Phòng khách: cắt gạch quanh chân cột"),
+            (16, 6, "Hành lang: chuẩn bị nền, mai lát tiếp"),
+            (16, 11, "Bếp: lắp xong tủ bếp dưới"),
+            (16, 15, "Bếp: chờ đo mặt đá"),
+        ],
+    ),
+    (
+        "boulogne",
+        "owner",
+        date(2026, 12, 4),
+        [
+            (10, 20, "Vách placo phòng ngủ tầng trên đã dựng"),
+            (10, 23, "Đi dây điện âm tường phòng khách"),
+            (10, 26, "Hộp âm tường ổ cắm khu bếp"),
+            (10, 31, "Ống thoát nước phòng tắm tầng trên"),
+        ],
+    ),
 ]
 
 WORKERS_B = [

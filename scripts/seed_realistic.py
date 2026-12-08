@@ -6,7 +6,9 @@ Adds two companies beside the generic demo data (which is left untouched):
   Saint-Maur / Nanterre / Boulogne / Fontenay, ~60 workers, daily attendance (with
   calendar activities) from 2026-09-01 to 2026-12-07, wages (September and October paid, November partly,
   December not yet), expenses, devis/factures, chiffrage, planning, notes, chat,
-  photos, documents, library and inventory;
+  photos, documents, library and inventory — plus two cases the review rounds look for:
+  photo rounds of several pictures on one day (Vitry, Boulogne) and a worker whose October
+  is overpaid next to an unpaid November on Vitry (each month's wages stand alone);
 * "Rénovation Lumière" — a small second company of the same owner, 2 sites.
 
 Five personas sign in with the local OTP test code (424242):
@@ -2143,6 +2145,135 @@ class Seeder:
                 if key and key.startswith(("company:", "project:")) and key.split(":", 1)[1] in own:
                     self.api.post(f"chat/channels/{key}/read", persona)
 
+    # -- 12b. cases the review rounds look for ------------------------------------------------------------
+    # Added last and drawing nothing from the random streams, so every record above stays exactly
+    # as it was (same values, same invoice numbers); a reseed only adds these rows.
+
+    def seed_review_cases(self) -> None:
+        self._same_day_photos()
+        self._overpaid_month()
+
+    def _same_day_photos(self) -> None:
+        number = self.counts["photos"]
+        for key, who, day, shots in C.SAME_DAY_PHOTOS:
+            project = self.projects[key]
+            # Uploaded together at the end of the round.
+            last_hour, last_minute, _caption = shots[-1]
+            uploaded = at(day, last_hour, last_minute) + timedelta(minutes=10)
+            for hour, minute, caption in shots:
+                number += 1
+                taken = at(day, hour, minute)
+                self.sim = uploaded
+                res = self.api.req(
+                    "POST",
+                    f"projects/{project.id}/photos",
+                    who,
+                    data={
+                        "file": (
+                            io.BytesIO(M.site_photo(number, project.label, caption, day, seed=number)),
+                            f"IMG_{20260900 + number}.jpg",
+                            "image/jpeg",
+                        ),
+                        "caption": caption,
+                        "captured_at": taken.isoformat(),
+                    },
+                )
+                self.stamp("project_photos", res["id"], uploaded)
+                self.counts["photos"] += 1
+
+    def _overpaid_month(self) -> None:
+        case = C.OVERPAID_MONTH_A
+        project = self.projects[case.site]
+        worker_id = self.workers[("A", case.worker)].rows[case.site]
+
+        def month_figures(year: int, month: int) -> tuple[float, float]:
+            first, last = month_bounds(year, month)
+            summary = self.api.get(
+                f"projects/{project.id}/labor-summary",
+                "owner",
+                query={"from": first.isoformat(), "to": last.isoformat()},
+            )
+            earned = sum(
+                money(r.get("total_cost", 0))
+                for r in summary.get("rows", summary.get("workers", []))
+                if r["worker_id"] == worker_id
+            )
+            listing = self.api.get(
+                f"projects/{project.id}/invoices",
+                "owner",
+                query={"type": "labor", "worker_id": worker_id, "service_month": f"{year}-{month:02d}"},
+            )
+            paid = sum(money(i["total_amount"]) for i in listing["invoices"])
+            return money(earned), money(paid)
+
+        year, month = case.month
+        earned, paid = month_figures(year, month)
+        u_year, u_month = case.unpaid_month
+        u_earned, u_paid = month_figures(u_year, u_month)
+        # The case only means something if the month is exactly settled and the next one is owed
+        # more than the advance (so netting the two would show a smaller, still positive, debt).
+        if not (earned > 0 and paid == earned and u_paid == 0 and u_earned > case.advance):
+            raise SeedError(
+                f"overpaid-month case: {case.worker} on {project.label} no longer has "
+                f"{month:02d}/{year} settled (earned {earned}, paid {paid}) next to an unpaid "
+                f"{u_month:02d}/{u_year} (earned {u_earned}, paid {u_paid}); pick another worker in "
+                "C.OVERPAID_MONTH_A"
+            )
+        self._labor_invoice_at(
+            project,
+            "admin2",
+            worker_id,
+            case.worker,
+            case.advance,
+            case.description,
+            (year, month),
+            at(case.advance_day, 17, 40),
+            self.methods[("A", "cash")],
+        )
+        notes = (
+            ((year, month), case.note.format(advance=case.advance, salary=paid)),
+            ((u_year, u_month), case.unpaid_note),
+        )
+        for (y, m), note in notes:
+            self.sim = at(date(y, m, 1) + timedelta(days=calendar.monthrange(y, m)[1] + 5), 20)
+            self.api.put(
+                f"projects/{project.id}/labor-payment-notes",
+                "admin2",
+                {"month": f"{y}-{m:02d}", "worker_id": worker_id, "note": note},
+            )
+            self.counts["labor payment notes"] += 1
+        _, after = month_figures(year, month)
+        if money(after - earned) != money(case.advance):
+            raise SeedError(f"overpaid-month case: {month:02d}/{year} paid {after}, expected {earned} + advance")
+
+    def _labor_invoice_at(
+        self,
+        project: Project,
+        who: str,
+        worker_id: str,
+        name: str,
+        amount: float,
+        description: str,
+        service_month: tuple[int, int],
+        when: datetime,
+        method: str,
+    ) -> None:
+        """A wage payment at a fixed time (no draw from the shared random stream)."""
+        self.sim = when
+        year, month = service_month
+        body = {
+            "type": "labor",
+            "issue_date": (when + _PARIS_OFFSET).date().isoformat(),
+            "recipient_name": name,
+            "items": [{"description": description, "quantity": 1, "unit_price": money(amount)}],
+            "service_month": f"{year}-{month:02d}-01",
+            "worker_id": worker_id,
+            "payment_method_id": method,
+        }
+        res = self.api.post(f"projects/{project.id}/invoices", who, body)
+        self.stamp("invoices", res["id"], self.sim)
+        self.counts["wage payments"] += 1
+
     # -- 13. timestamps and bell ------------------------------------------------------------------------
 
     def finalize_timestamps(self) -> None:
@@ -2399,6 +2530,7 @@ class Seeder:
             ("library", self.seed_library),
             ("inventory", self.seed_inventory),
             ("chat", self.seed_chat),
+            ("same-day photos, overpaid month", self.seed_review_cases),
             ("timestamps & bell", self.finalize_timestamps),
         ]
         for label, step in steps:
