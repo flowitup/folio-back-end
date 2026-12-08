@@ -8,8 +8,10 @@ answers with the rule written out below in plain Decimal arithmetic.
 
 The web (Vitest) and mobile (Jest) suites replay the same file through their own helpers,
 so the three layers cannot drift apart unnoticed (README, "Money golden cases"). Only
-decided rules belong in the file: refund totals, the project-level ``labor_unpaid`` across
-months (T-03) and payments without a service month are open owner questions and stay out.
+decided rules belong in the file: refund totals are an open owner question and stay out.
+The project-level ``labor_unpaid`` adds up the months still owed (owner, Part B line 7,
+2026-12-08, T-03); the same answer says a payment without a service month settles no month,
+which ``test_project_spent_breakdown.py`` covers (no golden case yet).
 """
 
 from __future__ import annotations
@@ -376,7 +378,16 @@ def wages_month_by_month(api: Json) -> Json:
         entry["totals"] = {
             field: sum((m[field] for m in months), ZERO) for field in ("earned", "paid", "owed", "overpaid")
         }
-    return {"workers": workers}
+    result: Json = {"workers": workers}
+    if "project" in api:
+        # Part B line 7 (2026-12-08, T-03): the project's "Lương chưa trả" follows the same
+        # rule, the months still owed added up, never the earned − paid of the whole project.
+        project = api["project"]
+        assert project["labor_accrued"] == sum((e["totals"]["earned"] for e in workers.values()), ZERO)
+        assert project["labor_paid"] == sum((e["totals"]["paid"] for e in workers.values()), ZERO)
+        result["labor_unpaid"] = sum((e["totals"]["owed"] for e in workers.values()), ZERO)
+        assert project["labor_unpaid"] == result["labor_unpaid"], "the project's labor_unpaid nets months"
+    return result
 
 
 RULES: dict[str, Callable[[Json], Json]] = {
@@ -397,10 +408,12 @@ def test_the_file_holds_decided_rules_only() -> None:
     assert len({c["id"] for c in CASES}) == len(CASES)
     for case in CASES:
         text = json.dumps(case)
-        for disputed in ("labor_unpaid", "refundable", "refunded_by", 'is_cash_advance": true'):
+        for disputed in ("refundable", "refunded_by", 'is_cash_advance": true'):
             assert disputed not in text, f"{case['id']} touches an open question ({disputed})"
         for row in case["setup"].get("ledger", []):
             if row["type"] == "labor":
+                # The month-by-month rule reads payments by service month; a payment without
+                # one settles no month (Part B line 7) and is tested outside this file.
                 assert row.get("service_month"), f"{case['id']}: a labor payment needs its service month"
 
 

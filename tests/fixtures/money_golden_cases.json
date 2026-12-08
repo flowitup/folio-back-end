@@ -21,15 +21,14 @@
       "figures": "budget = project.budget; spent = Σ total_amount of the labor, materials_services and others rows = project.spent_invoiced; remaining = budget − spent."
     },
     "wages_month_by_month": {
-      "decided": "Owner, 2026-10-18",
-      "rule": "Each month's wages stand alone: an overpaid month is not netted against an unpaid one, and an overpayment is not carried into the next month.",
-      "figures": "Per worker and service month: earned = labor-monthly-summary total_cost, paid = labor-payments-summary paid; owed = max(0, earned − paid); overpaid = max(0, paid − earned). Totals add the months up: owed and overpaid are two separate sums, never earned − paid."
+      "decided": "Owner, 2026-10-18; the project totals follow it (owner, Part B line 7, 2026-12-08, T-03)",
+      "rule": "Each month's wages stand alone: an overpaid month is not netted against an unpaid one, and an overpayment is not carried into the next month. The project's 'Lương chưa trả' adds up the months still owed.",
+      "figures": "Per worker and service month: earned = labor-monthly-summary total_cost, paid = labor-payments-summary paid; owed = max(0, earned − paid); overpaid = max(0, paid − earned). Totals add the months up: owed and overpaid are two separate sums, never earned − paid. The project's labor_unpaid (GET /projects/{id}) = Σ owed over its workers and months; labor_accrued = Σ earned; labor_paid = Σ paid."
     }
   },
   "not_covered": [
     "Refund totals ('Chờ hoàn' company and bank channels, refundable_amount): open owner question Q2 (T-04, T-06).",
-    "The project-level labor_unpaid, which today nets months per worker: open owner question Q1 (T-03).",
-    "Labor payments without a service month: open owner question Q1.",
+    "Labor payments without a service month (decided, owner, Part B line 7, 2026-12-08: they settle no month; they count in labor_paid, not against labor_unpaid): tested in tests/api/test_project_spent_breakdown.py, no golden case yet.",
     "Cash advances, returns (avoirs) and bank-refund releases: not part of the three rules above."
   ],
   "payment_methods": {
@@ -268,6 +267,7 @@
         ]
       },
       "api": {
+        "project": {"labor_accrued": 6360.00, "labor_paid": 5660.00, "labor_unpaid": 1200.00},
         "invoices": {
           "rows": [
             {"type": "labor", "worker": "w1", "service_month": "2026-09-01", "total_amount": 2520.00},
@@ -295,7 +295,8 @@
             ],
             "totals": {"earned": 6360.00, "paid": 5660.00, "owed": 1200.00, "overpaid": 500.00}
           }
-        }
+        },
+        "labor_unpaid": 1200.00
       }
     },
     {
@@ -340,6 +341,7 @@
         ]
       },
       "api": {
+        "project": {"labor_accrued": 900.00, "labor_paid": 750.00, "labor_unpaid": 200.00},
         "invoices": {
           "rows": [
             {"type": "labor", "worker": "w1", "service_month": "2026-07-01", "total_amount": 50.00},
@@ -367,7 +369,8 @@
             ],
             "totals": {"earned": 900.00, "paid": 750.00, "owed": 200.00, "overpaid": 50.00}
           }
-        }
+        },
+        "labor_unpaid": 200.00
       }
     }
   ]

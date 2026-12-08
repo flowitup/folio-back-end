@@ -458,6 +458,11 @@ def test_empty_project_list_returns_empty_dict(invitation_app):
 # ---------------------------------------------------------------------------
 
 
+# The month _add_labor_entries logs its days in: a payment names it to settle them
+# (each month stands alone; a payment with no service month settles no month).
+JUNE = date(2025, 6, 1)
+
+
 def _add_labor_entries(session, project_id, *, days, daily_rate="200.00", name="Worker"):
     """Log `days` full shifts for a fresh worker; accrues days x daily_rate."""
     worker = WorkerModel(
@@ -494,6 +499,7 @@ def test_labor_invoice_settles_accrual_without_inflating_total(invitation_app, c
             amount=250,
             type="labor",
             worker_id=worker.id,
+            service_month=JUNE,
             payment_method_id=credit_project["regular_pm_id"],
         )
 
@@ -534,6 +540,7 @@ def test_unpaid_floors_at_zero_when_workers_are_overpaid(invitation_app, credit_
             amount=500,
             type="labor",
             worker_id=worker.id,
+            service_month=JUNE,
             payment_method_id=credit_project["regular_pm_id"],
         )
 
@@ -555,6 +562,7 @@ def test_company_paid_labor_invoice_is_credit_not_personal(invitation_app, credi
             amount=150,
             type="labor",
             worker_id=worker.id,
+            service_month=JUNE,
             payment_method_id=credit_project["company_pm_id"],
         )
 
@@ -600,10 +608,24 @@ def test_reconciliation_invariant_holds_on_mixed_data(invitation_app, credit_pro
 
         worker = _add_labor_entries(db.session, pid, days=4)  # 800 accrued
         _add_invoice(
-            db.session, pid, number="CS-M1", amount=1000, type="labor", worker_id=worker.id, payment_method_id=company
+            db.session,
+            pid,
+            number="CS-M1",
+            amount=1000,
+            type="labor",
+            worker_id=worker.id,
+            service_month=JUNE,
+            payment_method_id=company,
         )
         _add_invoice(
-            db.session, pid, number="CS-M2", amount=90, type="labor", worker_id=worker.id, payment_method_id=cash
+            db.session,
+            pid,
+            number="CS-M2",
+            amount=90,
+            type="labor",
+            worker_id=worker.id,
+            service_month=JUNE,
+            payment_method_id=cash,
         )
         _add_invoice(db.session, pid, number="CS-M3", amount=400, type="materials_services", payment_method_id=company)
         _add_invoice(db.session, pid, number="CS-M4", amount=250, type="materials_services", payment_method_id=cash)
@@ -691,10 +713,24 @@ def test_unpaid_is_reconciled_per_worker_not_project_wide(invitation_app, credit
         bob = _add_labor_entries(db.session, pid, days=3, name="Bob")  # 600 accrued
 
         _add_invoice(
-            db.session, pid, number="CS-W1", amount=900, type="labor", worker_id=alice.id, payment_method_id=cash
+            db.session,
+            pid,
+            number="CS-W1",
+            amount=900,
+            type="labor",
+            worker_id=alice.id,
+            service_month=JUNE,
+            payment_method_id=cash,
         )
         _add_invoice(
-            db.session, pid, number="CS-W2", amount=100, type="labor", worker_id=bob.id, payment_method_id=cash
+            db.session,
+            pid,
+            number="CS-W2",
+            amount=100,
+            type="labor",
+            worker_id=bob.id,
+            service_month=JUNE,
+            payment_method_id=cash,
         )
 
         r = _reader(db.session).sum_spent_by_projects([pid])[pid]
@@ -704,6 +740,85 @@ def test_unpaid_is_reconciled_per_worker_not_project_wide(invitation_app, credit
         # Bob is still owed 500.
         assert r.labor_unpaid == pytest.approx(Decimal("500"))
         assert r.total == pytest.approx(Decimal("1500"))
+        assert r.by_credits + r.personal + r.unassigned + r.labor_unpaid == pytest.approx(r.total)
+
+
+def _log_days(session, worker, month: date, days: int) -> None:
+    """Full shifts on the first `days` days of `month` for an existing worker."""
+    for i in range(days):
+        session.add(LaborEntryModel(id=uuid4(), worker_id=worker.id, date=month.replace(day=i + 1), shift_type="full"))
+    session.commit()
+
+
+def test_an_overpaid_month_never_settles_another_month(invitation_app, credit_project):
+    """Each month's wages stand alone, for the same worker too (owner, 2026-10-18).
+
+    July: 50 advanced with no days logged; August: 600 earned, 600 paid; September: 300
+    earned, 100 paid. Still owed: September's 200. Netting the worker's months would
+    report 150, letting July's advance pay part of September.
+    """
+    from app import db
+
+    with invitation_app.app_context():
+        pid = credit_project["project_id"]
+        cash = credit_project["regular_pm_id"]
+        worker = WorkerModel(id=uuid4(), project_id=pid, name="Sơn", daily_rate=Decimal("150.00"), is_active=True)
+        db.session.add(worker)
+        db.session.flush()
+        _log_days(db.session, worker, date(2025, 8, 1), 4)  # 600
+        _log_days(db.session, worker, date(2025, 9, 1), 2)  # 300
+        for number, amount, month in (
+            ("CS-MONTH-7", 50, date(2025, 7, 1)),
+            ("CS-MONTH-8", 600, date(2025, 8, 1)),
+            ("CS-MONTH-9", 100, date(2025, 9, 1)),
+        ):
+            _add_invoice(
+                db.session,
+                pid,
+                number=number,
+                amount=amount,
+                type="labor",
+                worker_id=worker.id,
+                service_month=month,
+                payment_method_id=cash,
+            )
+
+        r = _reader(db.session).sum_spent_by_projects([pid])[pid]
+        assert r.labor_accrued == pytest.approx(Decimal("900"))
+        assert r.labor_paid == pytest.approx(Decimal("750"))
+        assert r.labor_unpaid == pytest.approx(Decimal("200"))
+        # The July advance left an account for real: labor costs 750 paid + 200 owed.
+        assert r.total == pytest.approx(Decimal("950"))
+        assert r.by_credits + r.personal + r.unassigned + r.labor_unpaid == pytest.approx(r.total)
+
+
+def test_a_payment_without_service_month_settles_no_month(invitation_app, credit_project):
+    """A wage paid to a worker without saying for which month settles no month.
+
+    The rule the web labor page (it lists such payments to be given a month) and the
+    mobile wages card already follow. It is the open half of owner question Q1 (T-03):
+    if the owner decides such a payment settles the worker's oldest unpaid months instead,
+    this test changes to 350 owed.
+    """
+    from app import db
+
+    with invitation_app.app_context():
+        pid = credit_project["project_id"]
+        worker = _add_labor_entries(db.session, pid, days=3)  # 600 accrued in June
+        _add_invoice(
+            db.session,
+            pid,
+            number="CS-NOMONTH",
+            amount=250,
+            type="labor",
+            worker_id=worker.id,
+            payment_method_id=credit_project["regular_pm_id"],
+        )
+
+        r = _reader(db.session).sum_spent_by_projects([pid])[pid]
+        assert r.labor_paid == pytest.approx(Decimal("250"))
+        assert r.labor_unpaid == pytest.approx(Decimal("600"))
+        assert r.total == pytest.approx(Decimal("850"))
         assert r.by_credits + r.personal + r.unassigned + r.labor_unpaid == pytest.approx(r.total)
 
 
@@ -721,7 +836,14 @@ def test_invoiced_is_the_invoice_ledger_without_accruals(invitation_app, credit_
         worker = _add_labor_entries(db.session, pid, days=3)  # 600 accrued, 200 invoiced below
 
         _add_invoice(
-            db.session, pid, number="CS-INV-1", amount=200, type="labor", worker_id=worker.id, payment_method_id=cash
+            db.session,
+            pid,
+            number="CS-INV-1",
+            amount=200,
+            type="labor",
+            worker_id=worker.id,
+            service_month=JUNE,
+            payment_method_id=cash,
         )
         _add_invoice(db.session, pid, number="CS-INV-2", amount=500, type="materials_services", payment_method_id=cash)
         _add_invoice(db.session, pid, number="CS-INV-3", amount=80, type="others", payment_method_id=cash)
@@ -786,15 +908,17 @@ def test_banked_hours_bonus_is_accrued_like_the_labor_summary(invitation_app, cr
         )
         assert r.labor_accrued == pytest.approx(Decimal(str(summary.total_cost)))
 
-        _add_invoice(
-            db.session,
-            pid,
-            number="CS-BONUS-1",
-            amount=410,
-            type="labor",
-            worker_id=worker.id,
-            payment_method_id=credit_project["regular_pm_id"],
-        )
+        for number, amount, month in (("CS-BONUS-1", 250, date(2025, 9, 1)), ("CS-BONUS-2", 160, date(2025, 10, 1))):
+            _add_invoice(
+                db.session,
+                pid,
+                number=number,
+                amount=amount,
+                type="labor",
+                worker_id=worker.id,
+                service_month=month,
+                payment_method_id=credit_project["regular_pm_id"],
+            )
         paid = _reader(db.session).sum_spent_by_projects([pid])[pid]
         assert paid.labor_unpaid == Decimal("0")
         assert paid.total == pytest.approx(Decimal("410"))
