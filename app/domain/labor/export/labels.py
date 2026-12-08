@@ -49,6 +49,10 @@ _LABELS: dict[str, dict[str, str]] = {
         "bonus_rule": "Bonus: extra hours are counted per worker and per month — 8 h = 1 paid day, 4 h = ½ day.",
         "by_month": "By month",
         "col_month": "Month",
+        # S3-BE-7 (B9): the two last columns of the summary tables. Working texts for the French
+        # reader (po.md §12 B9); the Vietnamese ones are the owner's.
+        "col_paid": "Paid",
+        "col_still_owed": "Still owed",
         "worker_rate_periods": "Worker: {name}    Rate: {periods}",
         "rate_until": "{rate}/day until {date}",
         "rate_then": "then {rate}/day",
@@ -97,6 +101,8 @@ _LABELS: dict[str, dict[str, str]] = {
         "bonus_rule": "Primes : heures en plus comptées par ouvrier et par mois — 8 h = 1 jour payé, 4 h = ½ jour.",
         "by_month": "Par mois",
         "col_month": "Mois",
+        "col_paid": "Payé",
+        "col_still_owed": "Reste dû",
         "worker_rate_periods": "Ouvrier : {name}    Tarif : {periods}",
         "rate_until": "{rate}/jour jusqu'au {date}",
         "rate_then": "puis {rate}/jour",
@@ -144,6 +150,8 @@ _LABELS: dict[str, dict[str, str]] = {
         "bonus_rule": "Thưởng: giờ thêm được tính theo từng nhân công và từng tháng — 8 giờ = 1 ngày công, 4 giờ = ½ ngày.",
         "by_month": "Theo tháng",
         "col_month": "Tháng",
+        "col_paid": "Đã trả",
+        "col_still_owed": "Còn nợ",
         "worker_rate_periods": "Nhân công: {name}    Đơn giá: {periods}",
         "rate_until": "{rate}/ngày đến {date}",
         "rate_then": "sau đó {rate}/ngày",

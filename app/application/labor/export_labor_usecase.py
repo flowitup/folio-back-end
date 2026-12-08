@@ -5,7 +5,8 @@ from __future__ import annotations
 import calendar
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
-from typing import List, Optional
+from decimal import Decimal
+from typing import Dict, List, Optional
 from uuid import UUID
 
 from app.application.labor.get_labor_summary import GetLaborSummaryUseCase, GetLaborSummaryRequest
@@ -15,6 +16,7 @@ from app.application.labor.labor_day_description_usecases import (
     ListLaborDayDescriptionsRequest,
 )
 from app.application.labor.list_labor_entries import ListLaborEntriesUseCase, ListLaborEntriesRequest
+from app.application.labor.owed_workers_usecase import GetOwedWorkersRequest, GetOwedWorkersUseCase
 from app.application.labor.ports import IWorkerRepository, ILaborEntryRepository, IWorkerRateChangeRepository
 from app.application.projects.ports import IProjectRepository
 from app.domain.entities.project import project_display_label, project_export_heading
@@ -22,7 +24,7 @@ from app.domain.entities.worker import worker_display_name
 from app.domain.exceptions.labor_exceptions import WorkerNotFoundError
 from app.domain.exceptions.project_exceptions import ProjectNotFoundError
 from app.domain.labor.export.labels import t as export_label
-from app.domain.labor.export.models import ExportContext, ExportFormat, ExportRange, MonthBucket
+from app.domain.labor.export.models import ExportContext, ExportFormat, ExportRange, MonthBucket, WorkerMonthPay
 
 
 @dataclass
@@ -105,6 +107,10 @@ class ExportLaborUseCase:
         # timeline. Default None → falls back to the base rate, keeping older
         # wiring and tests working unchanged.
         rate_change_repo: Optional[IWorkerRateChangeRepository] = None,
+        # Optional: the per-month "Đã trả" / "Còn nợ" of each worker (S3-BE-7, B9), read
+        # from the S3-BE-1 use case so the rule lives in one place. Default None → the
+        # two columns read 0,00 (older wiring and tests).
+        owed_workers_usecase: Optional[GetOwedWorkersUseCase] = None,
     ) -> None:
         self._worker_repo = worker_repo
         self._entry_repo = entry_repo
@@ -114,6 +120,28 @@ class ExportLaborUseCase:
         self._list_activities_usecase = list_activities_usecase
         self._list_day_descriptions_usecase = list_day_descriptions_usecase
         self._rate_change_repo = rate_change_repo
+        self._owed_workers_usecase = owed_workers_usecase
+
+    def _pay_by_month(self, project_id: UUID, worker_id: Optional[UUID]) -> Dict[str, Dict[str, WorkerMonthPay]]:
+        """{"YYYY-MM": {worker_id: WorkerMonthPay}} from GetOwedWorkersUseCase (S3-BE-1).
+
+        ``include_settled`` keeps every worker and month with an earned or a paid amount,
+        so a settled month reads "Đã trả" = its payments and "Còn nợ" = 0,00. "Còn nợ" is
+        max(0, earned − paid) of that month alone: no carry-over between months.
+        """
+        if self._owed_workers_usecase is None:
+            return {}
+        result = self._owed_workers_usecase.execute(GetOwedWorkersRequest(project_id=project_id, include_settled=True))
+        by_month: Dict[str, Dict[str, WorkerMonthPay]] = {}
+        for w in result.workers:
+            if worker_id is not None and w.worker_id != worker_id:
+                continue
+            for m in w.months:
+                remaining = m.remaining
+                by_month.setdefault(m.month, {})[str(w.worker_id)] = WorkerMonthPay(
+                    paid=m.paid, owed=remaining if remaining > 0 else Decimal("0")
+                )
+        return by_month
 
     def _header_rate(self, worker, to_d: date):
         """Rate to print in the export header: the one in force at the end of the range.
@@ -189,6 +217,7 @@ class ExportLaborUseCase:
         to_d = _parse_yyyy_mm(req.to_month)
 
         # 4. Build per-month buckets
+        pay_by_month = self._pay_by_month(req.project_id, req.worker_id)
         buckets: List[MonthBucket] = []
         for month_first in _enumerate_months(from_d, to_d):
             month_start, month_end = _month_bounds(month_first)
@@ -248,6 +277,7 @@ class ExportLaborUseCase:
                     daily_entries=daily_entries,
                     activities=activities,
                     day_descriptions=day_descriptions,
+                    pay=pay_by_month.get(f"{month_first.year:04d}-{month_first.month:02d}", {}),
                 )
             )
 

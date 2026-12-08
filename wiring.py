@@ -939,6 +939,9 @@ def configure_container(
             invoice_repo=invoice_repository,
             worker_repo=worker_repository,
         )
+        # The labor export's "Đã trả" / "Còn nợ" columns (S3-BE-7, B9) read the same figures.
+        if container.export_labor_usecase is not None:
+            container.export_labor_usecase._owed_workers_usecase = container.get_owed_workers_usecase
 
     # Wire invoice export use case (requires both invoice_repository and project_repository)
     if invoice_repository and project_repository:

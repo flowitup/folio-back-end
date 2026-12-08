@@ -95,12 +95,18 @@ _BREAKDOWN_HEADERS = [
     "priced_cost",
     "bonus_cost",
     "total_priced_bonus",
+    # S3-BE-7 (B9): appended LAST, so every earlier column keeps its place and value.
+    "col_paid",
+    "col_still_owed",
 ]
 
 # Relative column widths for breakdown table (sum normalised to page width in builder).
 # Headers are wrapped Paragraphs (see _header_cells), so a long label breaks onto a
 # second line inside its column instead of running into the next one.
-_BREAKDOWN_COL_WEIGHTS = [3, 1.4, 1.5, 1.5, 1.5, 2.2, 2.2, 2.7]
+# With the two S3-BE-7 columns the ten columns fill A4 portrait: about 60 pt for the name
+# and each amount ("123 456,78 €" at 8 pt fits), 30 to 40 pt for the counts, whose
+# longest header word still fits (test_export_pdf_header_layout).
+_BREAKDOWN_COL_WEIGHTS = [6, 3, 4, 4, 4, 6, 6, 6, 6, 6]
 
 # KPI labels and attribute names for aggregation
 _KPI_LABELS = [
@@ -112,7 +118,7 @@ _KPI_LABELS = [
 ]
 
 # Indices of right-aligned (numeric/currency) columns in breakdown table (0-based)
-_NUMERIC_COLS = {1, 2, 3, 4, 5, 6, 7}
+_NUMERIC_COLS = {1, 2, 3, 4, 5, 6, 7, 8, 9}
 
 
 # ---------------------------------------------------------------------------
@@ -252,6 +258,9 @@ class _AggRow:
     priced_cost: float
     bonus_cost: float
     total_cost: float
+    # "Đã trả" / "Còn nợ" (S3-BE-7): sums of the per-month figures, each month on its own.
+    paid: Decimal = Decimal("0")
+    owed: Decimal = Decimal("0")
 
 
 def _aggregate_across_buckets(buckets: List[MonthBucket]) -> List[_AggRow]:
@@ -264,6 +273,7 @@ def _aggregate_across_buckets(buckets: List[MonthBucket]) -> List[_AggRow]:
     for bucket in buckets:
         for row in bucket.summary.rows:
             priced = float(row.total_cost) - float(row.bonus_cost)
+            pay = bucket.pay_of(row.worker_id)
             if row.worker_id not in agg:
                 agg[row.worker_id] = _AggRow(
                     worker_id=row.worker_id,
@@ -275,6 +285,8 @@ def _aggregate_across_buckets(buckets: List[MonthBucket]) -> List[_AggRow]:
                     priced_cost=priced,
                     bonus_cost=float(row.bonus_cost),
                     total_cost=float(row.total_cost),
+                    paid=pay.paid,
+                    owed=pay.owed,
                 )
             else:
                 a = agg[row.worker_id]
@@ -285,6 +297,8 @@ def _aggregate_across_buckets(buckets: List[MonthBucket]) -> List[_AggRow]:
                 a.priced_cost += priced
                 a.bonus_cost += float(row.bonus_cost)
                 a.total_cost += float(row.total_cost)
+                a.paid += pay.paid
+                a.owed += pay.owed
     return sorted(agg.values(), key=lambda r: r.worker_name)
 
 
@@ -402,6 +416,8 @@ def _render_breakdown_table(buckets: List[MonthBucket], styles: dict, usable_wid
                 format_eur_fr(Decimal(str(agg.priced_cost))),
                 format_eur_fr(Decimal(str(agg.bonus_cost))),
                 format_eur_fr(Decimal(str(agg.total_cost))),
+                format_eur_fr(agg.paid),
+                format_eur_fr(agg.owed),
             ]
         )
 
@@ -418,6 +434,8 @@ def _render_breakdown_table(buckets: List[MonthBucket], styles: dict, usable_wid
                 format_eur_fr(sum((Decimal(str(a.priced_cost)) for a in agg_rows), Decimal("0"))),
                 format_eur_fr(sum((Decimal(str(a.bonus_cost)) for a in agg_rows), Decimal("0"))),
                 format_eur_fr(sum((Decimal(str(a.total_cost)) for a in agg_rows), Decimal("0"))),
+                format_eur_fr(sum((a.paid for a in agg_rows), Decimal("0"))),
+                format_eur_fr(sum((a.owed for a in agg_rows), Decimal("0"))),
             ]
         )
 
@@ -461,8 +479,19 @@ def _render_breakdown_table(buckets: List[MonthBucket], styles: dict, usable_wid
     return [table]
 
 
-_BY_MONTH_HEADERS = ["col_month", "days", "banked_hrs", "bonus_days", "bonus_cost", "total_cost"]
-_BY_MONTH_COL_WEIGHTS = [3, 1.5, 1.5, 1.5, 2.2, 2.4]
+# "Đã trả" / "Còn nợ" (S3-BE-7, B9) appended last: per month, the sums over the workers of
+# that month's rows, so the TOTAL row equals the one of the breakdown table.
+_BY_MONTH_HEADERS = [
+    "col_month",
+    "days",
+    "banked_hrs",
+    "bonus_days",
+    "bonus_cost",
+    "total_cost",
+    "col_paid",
+    "col_still_owed",
+]
+_BY_MONTH_COL_WEIGHTS = [2.6, 1.3, 1.3, 1.3, 2.2, 2.4, 2.2, 2.2]
 
 
 def _render_by_month_table(buckets: List[MonthBucket], styles: dict, usable_width: float, locale: str = "en") -> list:
@@ -478,10 +507,16 @@ def _render_by_month_table(buckets: List[MonthBucket], styles: dict, usable_widt
     tot_bonus_days = 0.0
     tot_bonus = Decimal("0")
     tot_cost = Decimal("0")
+    tot_paid = Decimal("0")
+    tot_owed = Decimal("0")
     for bucket in buckets:
         s = bucket.summary
         bonus = Decimal(str(s.total_bonus_cost))
         cost = Decimal(str(s.total_cost))
+        paid = sum((bucket.pay_of(r.worker_id).paid for r in s.rows), Decimal("0"))
+        owed = sum((bucket.pay_of(r.worker_id).owed for r in s.rows), Decimal("0"))
+        tot_paid += paid
+        tot_owed += owed
         tot_days += float(s.total_days)
         tot_banked += s.total_banked_hours
         tot_bonus_days += float(s.total_bonus_days)
@@ -495,6 +530,8 @@ def _render_by_month_table(buckets: List[MonthBucket], styles: dict, usable_widt
                 _format_days(float(s.total_bonus_days)),
                 format_eur_fr(bonus),
                 format_eur_fr(cost),
+                format_eur_fr(paid),
+                format_eur_fr(owed),
             ]
         )
     table_data.append(
@@ -505,6 +542,8 @@ def _render_by_month_table(buckets: List[MonthBucket], styles: dict, usable_widt
             _format_days(tot_bonus_days),
             format_eur_fr(tot_bonus),
             format_eur_fr(tot_cost),
+            format_eur_fr(tot_paid),
+            format_eur_fr(tot_owed),
         ]
     )
     table = Table(table_data, colWidths=col_widths, repeatRows=1)
