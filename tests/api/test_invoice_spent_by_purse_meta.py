@@ -14,6 +14,8 @@ One site, three payment methods (company-flagged, personal-flagged, flagged neit
 | R-1 −25 | return (credit note, linked to nothing) | company | | company, nets materials |
 | R-2 −10 | return applied to L-1 | company | | company, nets labor |
 | F-1 5 000 | released_funds | company | | not spend |
+| F-2 40 | released_funds, the bank's refund of M-4 | none | | not spend (personal purse) |
+| F-3 300 | released_funds, cash advance | company | | not spend |
 
 Expected: company 1 315,00 · 3 expenses (labor 990 · 1 net of R-2, materials 325 · 2 net of
 R-1; a credit note is no expense of its own: credit_notes −35 · 2); personal 240,00 · 2; no
@@ -36,12 +38,26 @@ from tests.auth_login_helper import mint_access_token
 from tests.company_tenancy_helper import company_for_projects, seed_company_tenancy
 
 
-def _invoice(project_id, number, kind, amount, method=None, status=None, refunded_by=None, applied_to=None, id_=None):
+def _invoice(
+    project_id,
+    number,
+    kind,
+    amount,
+    method=None,
+    status=None,
+    refunded_by=None,
+    applied_to=None,
+    id_=None,
+    refunds=None,
+    cash_advance=False,
+):
     from app.infrastructure.database.models.invoice import InvoiceModel
 
     return InvoiceModel(
         id=id_ or uuid4(),
         applied_to_invoice_id=applied_to,
+        refunds_invoice_id=refunds,
+        is_cash_advance=cash_advance,
         project_id=project_id,
         invoice_number=number,
         type=kind,
@@ -98,18 +114,24 @@ def purse_app():
         cash_pm = method("Tiền mặt")
         db.session.flush()
         labor_id = uuid4()
+        bank_refunded_id = uuid4()
         db.session.add_all(
             [
                 _invoice(site.id, "L-1", "labor", "1000", company_pm, id_=labor_id),
                 _invoice(site.id, "M-1", "materials_services", "300", company_pm),
                 _invoice(site.id, "M-2", "materials_services", "200", personal_pm),
                 _invoice(site.id, "M-3", "materials_services", "50", personal_pm, "refunded", "company"),
-                _invoice(site.id, "M-4", "materials_services", "40", personal_pm, "refunded", "bank"),
+                _invoice(
+                    site.id, "M-4", "materials_services", "40", personal_pm, "refunded", "bank", id_=bank_refunded_id
+                ),
                 _invoice(site.id, "O-1", "others", "30"),
                 _invoice(site.id, "M-5", "materials_services", "20", cash_pm),
                 _invoice(site.id, "R-1", "return", "-25", company_pm),
                 _invoice(site.id, "R-2", "return", "-10", company_pm, applied_to=labor_id),
                 _invoice(site.id, "F-1", "released_funds", "5000", company_pm),
+                # Gate C6: the bank's refund of M-4 (personal purse) and a cash advance.
+                _invoice(site.id, "F-2", "released_funds", "40", refunds=bank_refunded_id),
+                _invoice(site.id, "F-3", "released_funds", "300", company_pm, cash_advance=True),
             ]
         )
         db.session.execute(
@@ -118,6 +140,7 @@ def purse_app():
         )
         db.session.commit()
         test_app._site_id = str(site.id)
+        test_app._company_id = str(company_id)
         roles = {admin.id: "admin", member.id: "member"}
 
     seed_company_tenancy(test_app, roles=roles)
@@ -241,4 +264,44 @@ def test_the_list_answer_is_in_the_openapi_document(purse_app):
     assert ref.endswith("/InvoiceListResponse")
     props = doc["components"]["schemas"]["InvoiceListResponse"]["properties"]
     assert "spent_by_purse_and_type" in props and "bank_credit_client_payments_unrefunded_total" in props
+    assert "money_flow" in props and "MoneyFlowSchema" in doc["components"]["schemas"]
     assert "SpentByPurseAndTypeSchema" in doc["components"]["schemas"]
+
+
+def test_the_money_flow_balances_on_the_fixture(purse_app):
+    # Gate C6. In: F-1 5 000,00 "Giải ngân" → company; F-2 40,00 bank refund → personal; the
+    # personal purse is 40 − 240 = −200,00 → "Tiền cá nhân bỏ thêm" 200,00; 5 240,00 vào quỹ.
+    # 5 240,00 + 50,00 no purse = 1 605,00 đã chi + 300,00 cash advance + 3 385,00 left.
+    meta = _get(purse_app, "sp_admin@test.com", f"/api/v1/projects/{purse_app._site_id}/invoices")
+    flow = meta["money_flow"]
+    assert flow == {
+        "inflows": [
+            {"source": "releases", "purse": "company", "total": "5000.00", "count": 1},
+            {"source": "bank_refunds", "purse": "personal", "total": "40.00", "count": 1},
+            {"source": "personal_added", "purse": "personal", "total": "200.00", "count": None},
+        ],
+        "in_total": "5240.00",
+        "unassigned": "50.00",
+        "company_below_zero": "0.00",
+        "spent": "1605.00",
+        "cash_advanced": "300.00",
+        "company_left": "3385.00",
+        "personal_left": "0.00",
+        "purses": {"company": "3385.00", "personal": "-200.00"},
+        "balanced": True,
+    }
+    # The same releases as the meta's purse totals, the same cash advance.
+    assert meta["funds_released_company_total"] == 5000.0 and meta["funds_released_personal_total"] == 40.0
+    assert meta["company_cash_advanced_total"] == 300.0
+
+
+def test_the_money_flow_purses_are_the_company_overview_ones(purse_app):
+    meta = _get(purse_app, "sp_admin@test.com", f"/api/v1/projects/{purse_app._site_id}/invoices")
+    overview = _get(purse_app, "sp_admin@test.com", f"/api/v1/companies/{purse_app._company_id}/overview")
+    (site,) = [row for row in overview["sites"] if row["id"] == purse_app._site_id]
+    assert site["purses"] == meta["money_flow"]["purses"]
+
+
+def test_no_money_flow_without_the_budget(purse_app):
+    meta = _get(purse_app, "sp_member@test.com", f"/api/v1/projects/{purse_app._site_id}/invoices")
+    assert meta["money_flow"] is None

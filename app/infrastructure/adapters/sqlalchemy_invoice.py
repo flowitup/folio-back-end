@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.application.invoice.dtos import money
 from app.application.invoice.ports import IInvoiceRepository, LaborPaymentsMonthRow, LaborPaymentsWorkerRow
-from app.domain.entities.invoice import Invoice, InvoiceType, RefundableStatus, SettledVia
+from app.domain.entities.invoice import BankCreditKind, Invoice, InvoiceType, RefundableStatus, SettledVia
+from app.domain.invoice import money_flow as money_flow_rules
 from app.domain.invoice.refund_channels import RefundLanes, bank_still_owes, company_still_owes
 from app.domain.exceptions.invoice_exceptions import (
     InvoiceNotFoundError,
@@ -84,6 +85,35 @@ def _company_by_project(session: Session, project_ids: List[UUID]) -> dict:
 
     rows = session.query(ProjectModel.id, ProjectModel.company_id).filter(ProjectModel.id.in_(project_ids)).all()
     return {row[0]: row[1] for row in rows}
+
+
+# Where a released_funds row goes (``sum_funds_released_split``), as an index of its
+# (company, personal, cash advanced) answer.
+_RELEASE_BUCKETS = {"company": 0, "personal": 1, "cash_advance": 2}
+# The source of a release row in the money flow: its bank-credit kind (gate C6).
+_RELEASE_SOURCES = {
+    BankCreditKind.CLIENT_PAYMENT: money_flow_rules.CLIENT_PAYMENTS,
+    BankCreditKind.MANUAL: money_flow_rules.RELEASES,
+    BankCreditKind.BANK_REFUND: money_flow_rules.BANK_REFUNDS,
+}
+
+
+def _release_purse(m: InvoiceModel, personal_paid_ids: set, company_paid_ids: set) -> str:
+    """The purse a released_funds row fills: ``company``, ``personal`` or ``cash_advance``.
+
+    A cash advance is company money handed to a person, never a release. A row paid with a
+    personal-flagged method goes to the personal purse, and so does a bank-refund release
+    whose method is not company-flagged (a bank refund repays whoever paid the expense, never
+    the company). Every other row (company-flagged, unflagged or no method) fills the company
+    purse. One rule for the list meta, the company overview and the money flow.
+    """
+    if m.is_cash_advance:
+        return "cash_advance"
+    if m.payment_method_id is not None and m.payment_method_id in personal_paid_ids:
+        return "personal"
+    if m.refunds_invoice_id is not None and m.payment_method_id not in company_paid_ids:
+        return "personal"
+    return "company"
 
 
 def _model_to_entity(m: InvoiceModel) -> Invoice:
@@ -530,16 +560,41 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
             personal_paid_ids = personal_by_company.get(company_id, set()) if company_id is not None else set()
             company_paid_ids = company_paid_by_company.get(company_id, set()) if company_id is not None else set()
             bucket = sums.setdefault(m.project_id, [zero, zero, zero])
-            amount = _items_total(m.items)
-            if m.is_cash_advance:
-                bucket[2] += amount
-            elif m.payment_method_id is not None and m.payment_method_id in personal_paid_ids:
-                bucket[1] += amount
-            elif m.refunds_invoice_id is not None and m.payment_method_id not in company_paid_ids:
-                bucket[1] += amount
-            else:
-                bucket[0] += amount
+            bucket[_RELEASE_BUCKETS[_release_purse(m, personal_paid_ids, company_paid_ids)]] += _items_total(m.items)
         return {pid: (b[0], b[1], b[2]) for pid, b in sums.items()}
+
+    def sum_funds_released_by_source(self, project_id: UUID) -> dict[tuple[str, str], tuple[Decimal, int]]:
+        """The project's releases by source and purse, with counts (S3-BE-11, gate C6).
+
+        ``(source, purse) -> (total, count)``; source = the row's bank-credit kind
+        (``client_payments``, ``releases`` for the "Giải ngân" rows typed by a user,
+        ``bank_refunds``), purse = the rule of ``sum_funds_released_split`` (``_release_purse``),
+        so the cells of a purse add up to its released total. Cash advances are not releases:
+        left out, as from the two released totals.
+        """
+        zero = Decimal("0")
+        company_id = _company_by_project(self._session, [project_id]).get(project_id)
+        company_ids = {company_id} if company_id is not None else set()
+        personal_paid_ids = load_personal_method_ids(self._session, company_ids).get(company_id, set())
+        company_paid_ids = load_company_paid_method_ids(self._session, company_ids).get(company_id, set())
+        rows = (
+            self._session.query(InvoiceModel)
+            .filter(
+                InvoiceModel.project_id == project_id,
+                InvoiceModel.type == InvoiceType.RELEASED_FUNDS.value,
+                InvoiceModel.is_cash_advance.is_(False),
+            )
+            .all()
+        )
+        out: dict[tuple[str, str], tuple[Decimal, int]] = {}
+        for m in rows:
+            kind = _model_to_entity(m).bank_credit_kind
+            if kind is None:
+                continue
+            key = (_RELEASE_SOURCES[kind], _release_purse(m, personal_paid_ids, company_paid_ids))
+            total, count = out.get(key, (zero, 0))
+            out[key] = (total + _items_total(m.items), count + 1)
+        return out
 
     def sum_spent_split(self, project_id: UUID) -> tuple[Decimal, Decimal]:
         """Compute (company_spent_total, personal_spent_total) in a single scan.

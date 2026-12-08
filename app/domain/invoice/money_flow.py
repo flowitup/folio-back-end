@@ -1,0 +1,134 @@
+"""Money in and out of a site's two purses: block 3 and the money-flow diagram (gate C6).
+
+``sprint-3/po.md`` §17.6 and §17.7, ``sprint-4/po.md`` §6 (question 5b). The identity line:
+
+    {in_total} vào quỹ + {unassigned} chi không thuộc quỹ nào [+ {company_below_zero} quỹ công
+    ty đang âm] = {spent} đã chi + {cash_advanced} tiền mặt ứng trước [+ {company_left} còn
+    trong quỹ công ty] [+ {personal_left} còn trong quỹ cá nhân]
+
+- "Tiền vào quỹ": the releases that reached each purse, one row per source and purse (client
+  payments, "Giải ngân" releases typed by a user, bank-refund releases; the source is the
+  row's bank-credit kind), then "Tiền cá nhân bỏ thêm": the part of the personal purse below
+  zero, a plain amount, absent when that purse is at or above zero. ``in_total`` is their sum.
+- The two balances are the company overview's: ``company_purse_balance`` and
+  ``personal_purse_balance`` on the same inputs (released per purse, the purse spend of the
+  invoice-list meta, cash advanced), so ``purses`` here equals ``sites[].purses`` there.
+- ``spent`` ("đã chi") is the three purse totals of ``spent_by_purse_and_type`` (the column
+  "Chi qua quỹ nào"), read apart from the spend the balances use.
+- ``balanced``: both sides equal to the cent with every term rounded half up to the cent first,
+  as printed. Clients print the line only when it is true; otherwise the block shows its error
+  state. No term is ever made on screen.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Mapping, Optional, Tuple
+
+from app.domain.invoice.purses import company_purse_balance, personal_purse_balance
+
+ZERO = Decimal("0")
+CENT = Decimal("0.01")
+
+# Sources of the releases, in the order of the column "Tiền vào quỹ".
+CLIENT_PAYMENTS = "client_payments"
+RELEASES = "releases"
+BANK_REFUNDS = "bank_refunds"
+RELEASE_SOURCES = (CLIENT_PAYMENTS, RELEASES, BANK_REFUNDS)
+# "Tiền cá nhân bỏ thêm": not a release, the part of the personal purse below zero.
+PERSONAL_ADDED = "personal_added"
+COMPANY = "company"
+PERSONAL = "personal"
+PURSES = (COMPANY, PERSONAL)
+
+
+def cents(value: Decimal) -> Decimal:
+    """Round half up to the cent, as every money string of the API (never "-0.00")."""
+    out = value.quantize(CENT, rounding=ROUND_HALF_UP)
+    return out if out != ZERO else ZERO.quantize(CENT)
+
+
+def _above_zero(value: Decimal) -> Decimal:
+    return value if value > ZERO else ZERO
+
+
+@dataclass(frozen=True)
+class Inflow:
+    """One row of "Tiền vào quỹ": a source into a purse. ``count`` is None for personal_added."""
+
+    source: str
+    purse: str
+    total: Decimal
+    count: Optional[int]
+
+
+@dataclass(frozen=True)
+class MoneyFlow:
+    """Every term of the identity line, rounded to the cent, and whether the two sides agree."""
+
+    inflows: Tuple[Inflow, ...]
+    in_total: Decimal
+    unassigned: Decimal
+    company_below_zero: Decimal
+    spent: Decimal
+    cash_advanced: Decimal
+    company_left: Decimal
+    personal_left: Decimal
+    company_balance: Decimal
+    personal_balance: Decimal
+    balanced: bool
+
+
+def money_flow(
+    released: Mapping[Tuple[str, str], Tuple[Decimal, int]],
+    cash_advanced: Decimal,
+    spent_company: Decimal,
+    spent_personal: Decimal,
+    purse_spend: Mapping[str, Decimal],
+) -> MoneyFlow:
+    """Build the money flow of one site.
+
+    ``released``: ``(source, purse) -> (total, count)`` of the release rows (cash advances
+    excluded). ``cash_advanced``: the cash-advance rows. ``spent_company`` / ``spent_personal``:
+    the purse spend of the balances (``company_spent_total`` / ``personal_spent_total``).
+    ``purse_spend``: ``company`` / ``personal`` / ``unassigned`` totals of
+    ``spent_by_purse_and_type`` ("đã chi" by purse, floored at 0 as served).
+    """
+    released_company = sum((released.get((source, COMPANY), (ZERO, 0))[0] for source in RELEASE_SOURCES), ZERO)
+    released_personal = sum((released.get((source, PERSONAL), (ZERO, 0))[0] for source in RELEASE_SOURCES), ZERO)
+    company_balance = company_purse_balance(released_company, spent_company, cash_advanced)
+    personal_balance = personal_purse_balance(released_personal, spent_personal)
+
+    rows = []
+    for source in RELEASE_SOURCES:
+        for purse in PURSES:
+            total, count = released.get((source, purse), (ZERO, 0))
+            if count:
+                rows.append(Inflow(source, purse, cents(total), count))
+    personal_added = cents(_above_zero(-personal_balance))
+    if personal_added > ZERO:
+        rows.append(Inflow(PERSONAL_ADDED, PERSONAL, personal_added, None))
+
+    in_total = cents(sum((row.total for row in rows), ZERO))
+    unassigned = cents(purse_spend.get("unassigned", ZERO))
+    spent = cents(sum((cents(purse_spend.get(p, ZERO)) for p in ("company", "personal", "unassigned")), ZERO))
+    cash = cents(cash_advanced)
+    company_left = cents(_above_zero(company_balance))
+    company_below_zero = cents(_above_zero(-company_balance))
+    personal_left = cents(_above_zero(personal_balance))
+    left = in_total + unassigned + company_below_zero
+    right = spent + cash + company_left + personal_left
+    return MoneyFlow(
+        inflows=tuple(rows),
+        in_total=in_total,
+        unassigned=unassigned,
+        company_below_zero=company_below_zero,
+        spent=spent,
+        cash_advanced=cash,
+        company_left=company_left,
+        personal_left=personal_left,
+        company_balance=cents(company_balance),
+        personal_balance=cents(personal_balance),
+        balanced=left == right,
+    )

@@ -332,6 +332,49 @@ class SpentByPurseAndTypeSchema(BaseModel):
     unassigned: PurseSpendSchema
 
 
+class MoneyFlowInflowSchema(BaseModel):
+    """One row of "Tiền vào quỹ": a source into a purse. ``source``: ``client_payments`` (Khách
+    trả), ``releases`` (Giải ngân typed by a user), ``bank_refunds`` (bank-refund releases) or
+    ``personal_added`` (Tiền cá nhân bỏ thêm: the part of the personal purse below zero, no
+    count). A release row is listed when the cell has at least one invoice; personal_added only
+    when above 0.00."""
+
+    source: str
+    purse: str
+    total: str
+    count: Optional[int]
+
+
+class MoneyFlowPursesSchema(BaseModel):
+    """Signed balance of each purse, the company overview's ``sites[].purses``."""
+
+    company: str
+    personal: str
+
+
+class MoneyFlowSchema(BaseModel):
+    """Block 3 and the money-flow diagram (gate C6); amounts are strings with two decimals.
+
+    Identity line: ``in_total`` vào quỹ + ``unassigned`` chi không thuộc quỹ nào +
+    ``company_below_zero`` quỹ công ty đang âm = ``spent`` đã chi + ``cash_advanced`` tiền mặt
+    ứng trước + ``company_left`` còn trong quỹ công ty + ``personal_left`` còn trong quỹ cá
+    nhân (a term of 0.00 is not printed). ``in_total`` = the sum of ``inflows``; ``spent`` = the
+    three purse totals of ``spent_by_purse_and_type``. ``balanced`` is true when both sides are
+    equal to the cent as printed: print the line only then, else the block's error state.
+    Null when the caller does not see the budget."""
+
+    inflows: List[MoneyFlowInflowSchema]
+    in_total: str
+    unassigned: str
+    company_below_zero: str
+    spent: str
+    cash_advanced: str
+    company_left: str
+    personal_left: str
+    purses: MoneyFlowPursesSchema
+    balanced: bool
+
+
 def _invoice_list_response_model():
     from pydantic import create_model
 
@@ -353,6 +396,7 @@ def _invoice_list_response_model():
         personal_spent_total=(float, ...),
         company_cash_advanced_total=(float, ...),
         spent_by_purse_and_type=(SpentByPurseAndTypeSchema, ...),
+        money_flow=(Optional[MoneyFlowSchema], ...),
         company_name=(Optional[str], ...),
         restricted=(bool, ...),
         **bank_fields,

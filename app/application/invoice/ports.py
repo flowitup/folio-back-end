@@ -229,6 +229,15 @@ class IInvoiceRepository(ABC):
         """
         ...
 
+    def sum_funds_released_by_source(self, project_id: UUID) -> dict[tuple[str, str], tuple[Decimal, int]]:
+        """The releases by source and purse, with counts (S3-BE-11, gate C6, the money flow).
+
+        ``(source, purse) -> (total, count)``: source ``client_payments`` / ``releases`` /
+        ``bank_refunds`` (the row's bank-credit kind), purse ``company`` / ``personal`` by the
+        rule of ``sum_funds_released_split``. Cash advances are left out. Raw totals.
+        """
+        raise NotImplementedError
+
     def sum_spent_by_purse_and_type(self, project_id: UUID) -> dict[str, dict]:
         """Spend by purse and by kind, one scan (S3-BE-11).
 

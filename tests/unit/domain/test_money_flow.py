@@ -1,0 +1,138 @@
+"""Golden cases of the money flow (gate C6): block 3 and the money-flow diagram.
+
+Vitry is ``sprint-3/po.md`` §17.4 and §17.6 to the cent: "98 246,28 € vào quỹ + 1 861,20 € chi
+không thuộc quỹ nào = 94 724,30 € đã chi + 900,00 € tiền mặt ứng trước + 4 483,18 € còn trong
+quỹ công ty". The other cases are the kinds of site ``sprint-4/po.md`` §6 names: a company purse
+below zero (Montreuil – Boulangerie: −22 682,68 €, personal −757,60 €) and a personal purse
+above zero (Boulogne – Duplex: +2 039,68 €).
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal as D
+
+from app.domain.invoice.money_flow import Inflow, money_flow
+from app.domain.invoice.purses import company_purse_balance, personal_purse_balance
+
+
+def _spend(company, personal, unassigned):
+    return {"company": D(company), "personal": D(personal), "unassigned": D(unassigned)}
+
+
+def test_vitry_is_the_approved_identity_line():
+    flow = money_flow(
+        {("client_payments", "company"): (D("93061.68"), 2), ("releases", "personal"): (D("1500.00"), 1)},
+        cash_advanced=D("900.00"),
+        spent_company=D("87678.50"),
+        spent_personal=D("5184.60"),
+        purse_spend=_spend("87678.50", "5184.60", "1861.20"),
+    )
+    assert flow.inflows == (
+        Inflow("client_payments", "company", D("93061.68"), 2),
+        Inflow("releases", "personal", D("1500.00"), 1),
+        Inflow("personal_added", "personal", D("3684.60"), None),
+    )
+    assert flow.in_total == D("98246.28")
+    assert (flow.unassigned, flow.company_below_zero) == (D("1861.20"), D("0.00"))
+    assert (flow.spent, flow.cash_advanced, flow.company_left, flow.personal_left) == (
+        D("94724.30"),
+        D("900.00"),
+        D("4483.18"),
+        D("0.00"),
+    )
+    assert (flow.company_balance, flow.personal_balance) == (D("4483.18"), D("-3684.60"))
+    assert flow.balanced is True
+
+
+def test_the_balances_are_the_overview_purse_rule():
+    released = {("client_payments", "company"): (D("93061.68"), 2), ("releases", "personal"): (D("1500.00"), 1)}
+    flow = money_flow(released, D("900.00"), D("87678.50"), D("5184.60"), _spend("87678.50", "5184.60", "1861.20"))
+    assert flow.company_balance == company_purse_balance(D("93061.68"), D("87678.50"), D("900.00"))
+    assert flow.personal_balance == personal_purse_balance(D("1500.00"), D("5184.60"))
+
+
+def test_a_company_purse_below_zero_goes_on_the_left_and_leaves_nothing_in_it():
+    # Montreuil's two balances: company −22 682,68, personal −757,60.
+    flow = money_flow(
+        {("client_payments", "company"): (D("27600.00"), 1)},
+        cash_advanced=D("0"),
+        spent_company=D("50282.68"),
+        spent_personal=D("757.60"),
+        purse_spend=_spend("50282.68", "757.60", "120.00"),
+    )
+    assert flow.company_balance == D("-22682.68") and flow.personal_balance == D("-757.60")
+    assert flow.company_below_zero == D("22682.68") and flow.company_left == D("0.00")
+    assert [row.source for row in flow.inflows] == ["client_payments", "personal_added"]
+    assert flow.in_total == D("28357.60")
+    # 28 357,60 + 120,00 + 22 682,68 = 51 160,28 = 51 160,28 + 0,00 + 0,00 + 0,00
+    assert flow.spent == D("51160.28")
+    assert flow.balanced is True
+
+
+def test_a_personal_purse_above_zero_has_no_added_row_and_is_left_on_the_right():
+    # Boulogne: personal +2 039,68.
+    flow = money_flow(
+        {("client_payments", "company"): (D("50000.00"), 2), ("releases", "personal"): (D("3000.00"), 2)},
+        cash_advanced=D("500.00"),
+        spent_company=D("41000.00"),
+        spent_personal=D("960.32"),
+        purse_spend=_spend("41000.00", "960.32", "0"),
+    )
+    assert flow.personal_balance == D("2039.68") and flow.personal_left == D("2039.68")
+    assert [row.source for row in flow.inflows] == ["client_payments", "releases"]
+    assert flow.in_total == D("53000.00")
+    assert flow.company_left == D("8500.00")
+    assert flow.balanced is True
+
+
+def test_bank_refund_releases_are_their_own_row_and_count():
+    flow = money_flow(
+        {
+            ("releases", "company"): (D("5000.00"), 1),
+            ("bank_refunds", "personal"): (D("40.00"), 1),
+        },
+        cash_advanced=D("300.00"),
+        spent_company=D("1315.00"),
+        spent_personal=D("240.00"),
+        purse_spend=_spend("1315.00", "240.00", "50.00"),
+    )
+    assert flow.inflows == (
+        Inflow("releases", "company", D("5000.00"), 1),
+        Inflow("bank_refunds", "personal", D("40.00"), 1),
+        Inflow("personal_added", "personal", D("200.00"), None),
+    )
+    assert flow.in_total == D("5240.00") and flow.company_left == D("3385.00")
+    assert flow.balanced is True
+
+
+def test_spend_read_two_ways_that_disagree_is_not_balanced():
+    # The balances' spend (sum_spent_split) and the printed purse totals differ by a cent.
+    flow = money_flow(
+        {("client_payments", "company"): (D("93061.68"), 2), ("releases", "personal"): (D("1500.00"), 1)},
+        cash_advanced=D("900.00"),
+        spent_company=D("87678.50"),
+        spent_personal=D("5184.60"),
+        purse_spend=_spend("87678.51", "5184.60", "1861.20"),
+    )
+    assert flow.balanced is False
+
+
+def test_terms_that_round_apart_are_not_balanced():
+    # 10,005 in → 10,01 printed; spent 5,004 → 5,00 printed; left in the purse 5,001 → 5,00.
+    flow = money_flow(
+        {("client_payments", "company"): (D("10.005"), 1)},
+        cash_advanced=D("0"),
+        spent_company=D("5.004"),
+        spent_personal=D("0"),
+        purse_spend=_spend("5.004", "0", "0"),
+    )
+    assert (flow.in_total, flow.spent, flow.company_left) == (D("10.01"), D("5.00"), D("5.00"))
+    assert flow.balanced is False
+
+
+def test_an_empty_site_balances_on_zeros_and_never_prints_minus_zero():
+    flow = money_flow({}, D("0"), D("0"), D("0"), _spend("0", "0", "0"))
+    assert flow.inflows == ()
+    assert str(flow.in_total) == "0.00" and str(flow.company_balance) == "0.00"
+    assert str(flow.personal_balance) == "0.00" and str(flow.company_below_zero) == "0.00"
+    assert flow.balanced is True
