@@ -347,6 +347,31 @@ def test_an_old_document_prints_the_same_before_and_after_the_profile_is_filled(
     assert got["document_number"] == facture["document_number"]
 
 
+def test_an_old_document_stays_sql_null_not_json_null(inv_client, admin_token, invitation_app, sites):
+    """An old document is found in the database with IS NULL, also after it is saved again."""
+    import sqlalchemy as sa
+
+    from app import db
+    from app.infrastructure.database.models.billing_document import BillingDocumentModel
+
+    _set_mentions(inv_client, admin_token, invitation_app, {})
+    doc = _create(inv_client, admin_token, invitation_app)
+    _make_old(invitation_app, doc["id"])
+    resp = inv_client.put(
+        f"/api/v1/billing-documents/{doc['id']}", json={"notes": "Encore"}, headers=_auth(admin_token)
+    )
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert resp.get_json()["issuer_legal_mentions"] is None
+
+    with invitation_app.app_context():
+        row = db.session.execute(
+            sa.select(
+                BillingDocumentModel.issuer_legal_mentions.is_(None), BillingDocumentModel.objet_text.is_(None)
+            ).where(BillingDocumentModel.id == UUID(doc["id"]))
+        ).one()
+    assert tuple(row) == (True, True)
+
+
 def test_a_draft_keeps_its_lines_and_a_clone_takes_the_new_ones(inv_client, admin_token, invitation_app, sites):
     _set_mentions(inv_client, admin_token, invitation_app, {"penalites_retard": "taux légal × 3"})
     draft = _create(inv_client, admin_token, invitation_app, kind="facture", project_id=sites["address"])

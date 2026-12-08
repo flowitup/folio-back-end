@@ -93,7 +93,7 @@ class BillingDocumentModel(Base):
     issuer_logo_url = Column(Text, nullable=True)
     # S3-BE-3 (plan §4.3): the legal lines and the "Objet" a NEW document prints, copied
     # when it is created. Both NULL = a document created before: it prints as before.
-    issuer_legal_mentions = Column(JSON, nullable=True)
+    issuer_legal_mentions = Column(JSON(none_as_null=True), nullable=True)
     objet_text = Column(Text, nullable=True)
 
     # Company reference — populated at document create time.
