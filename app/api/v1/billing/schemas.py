@@ -293,6 +293,14 @@ class ProjectBillingDocumentsSummarySchema(BaseModel):
     overdue: DocumentStepSchema
     paid: DocumentStepSchema
     cancelled: DocumentStepSchema
+    as_of: str = Field(
+        ...,
+        description=(
+            "The business day (Europe/Paris, 'YYYY-MM-DD') the steps and each item's overdue_days are "
+            "read on: the same day and the same name as labor-owed-workers' as_of. Clients print it "
+            "('đến {ngày}') and never their own clock."
+        ),
+    )
 
 
 class ProjectBillingDocumentListResponse(BaseModel):

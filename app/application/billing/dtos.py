@@ -460,6 +460,9 @@ class ProjectBillingDocumentList:
     not_yet_invoiced: Optional[NotYetInvoiced] = None
     # Design gate C5: the site's documents by step (count, TTC), for the same callers as Q3.
     summary: Optional[dict[str, tuple[Decimal, int]]] = None
+    # The business day (Europe/Paris) the steps and each item's ``overdue_days`` are read on;
+    # set with ``summary`` (WA's block 2 prints it beside "Quá hạn", never the reader's clock).
+    as_of: Optional[date] = None
 
 
 # ---------------------------------------------------------------------------

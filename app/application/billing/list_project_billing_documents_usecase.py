@@ -76,6 +76,7 @@ class ListProjectBillingDocumentsUseCase:
             shows_receivables=shows_receivables,
             not_yet_invoiced=not_yet_invoiced_parts(all_docs) if shows_receivables else None,
             summary=document_steps(all_docs, today) if shows_receivables else None,
+            as_of=today if shows_receivables else None,
         )
 
     def _is_company_admin(self, project_id: UUID, user_id: UUID) -> bool:

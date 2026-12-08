@@ -201,3 +201,19 @@ def test_admin_gets_the_documents_by_step_on_the_business_day(site):
 def test_no_summary_for_a_manager_or_member(site):
     assert _usecase(site).execute_list(site.project.id, site.manager).summary is None
     assert _usecase(site).execute_list(site.project.id, site.member).summary is None
+
+
+def test_as_of_is_the_business_day_the_steps_and_overdue_days_are_read_on(site):
+    """TL 23:39Z: the day "overdue" is read on comes with the summary, so block 2 prints the
+    server's day ("đến {ngày}") and never the reader's clock; one ``today`` for both."""
+    late = _usecase(site, today=date(2027, 1, 10)).execute_list(site.project.id, site.admin)
+    assert late.as_of == date(2027, 1, 10)
+    assert _steps(late.summary)["overdue"] == ("57933.64", 1)
+    assert [d.overdue_days for d in late.documents if d.overdue_days is not None] == [9]
+    ops = _usecase(site).execute_list(site.project.id, site.admin, is_platform_ops=True)
+    assert ops.as_of == date(2026, 12, 8)
+
+
+def test_no_as_of_for_a_manager_or_member(site):
+    assert _usecase(site).execute_list(site.project.id, site.manager).as_of is None
+    assert _usecase(site).execute_list(site.project.id, site.member).as_of is None

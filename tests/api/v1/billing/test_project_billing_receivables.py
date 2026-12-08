@@ -73,7 +73,11 @@ def test_admin_reads_q3_and_due_dates_member_gets_no_q3(
         inv_client, admin_token, company_id, receivables_site, "facture", "300", payment_due_date="2026-12-31"
     )
 
+    from app.domain.time import business_today
+
+    days = {business_today().isoformat()}
     as_admin = inv_client.get(url, headers=_auth(admin_token)).get_json()
+    days.add(business_today().isoformat())  # a read across midnight in Paris
     # 1 200,00 € − 360,00 € = 840,00 € (TTC, 20 % VAT); the draft devis counts for nothing.
     assert as_admin["not_yet_invoiced"] == {"accepted_total": 1200.0, "invoiced_total": 360.0, "amount": 840.0}
     items = {d["id"]: d for d in as_admin["billing_documents"]}
@@ -83,6 +87,8 @@ def test_admin_reads_q3_and_due_dates_member_gets_no_q3(
     assert items[facture]["overdue_days"] is None and items[devis]["overdue_days"] is None
     # Design gate C5: the documents by step; the draft devis is no step, the draft facture is "draft".
     summary = as_admin["summary"]
+    # The business day the steps and overdue_days are read on (TL 23:39Z), ISO like the wages answer.
+    assert summary["as_of"] in days
     assert summary["accepted_quotes"] == {"count": 1, "total": 1200.0}
     assert summary["draft"] == {"count": 1, "total": 360.0}
     assert summary["sent_not_due"] == summary["overdue"] == {"count": 0, "total": 0.0}
@@ -120,5 +126,6 @@ def test_the_list_answer_is_in_the_openapi_document(inv_client):
         "overdue",
         "paid",
         "cancelled",
+        "as_of",
     }
     assert {"payment_due_date", "overdue_days"} <= set(components["ProjectBillingDocumentItemSchema"]["properties"])

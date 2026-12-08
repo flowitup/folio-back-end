@@ -810,9 +810,12 @@ def _not_yet_invoiced_to_json(parts) -> Optional[dict]:
     }
 
 
-def _document_steps_to_json(steps) -> dict:
-    """Design gate C5: each step of the documents line with its count and TTC total on the cent."""
-    return {name: {"count": count, "total": money(total)} for name, (total, count) in steps.items()}
+def _document_steps_to_json(steps, as_of=None) -> dict:
+    """Design gate C5: each step of the documents line with its count and TTC total on the cent,
+    and ``as_of``, the business day (ISO) "overdue" is read on (the wages answer's name)."""
+    body: dict = {name: {"count": count, "total": money(total)} for name, (total, count) in steps.items()}
+    body["as_of"] = as_of.isoformat() if as_of is not None else None
+    return body
 
 
 @billing_documents_bp.route("/projects/<project_id>/billing-documents", methods=["GET"])
@@ -851,5 +854,5 @@ def list_project_billing_documents(project_id: str):
     # carries no client-invoice figure, so the key is absent (po §4 "Who").
     if result.shows_receivables:
         body["not_yet_invoiced"] = _not_yet_invoiced_to_json(result.not_yet_invoiced)
-        body["summary"] = _document_steps_to_json(result.summary)
+        body["summary"] = _document_steps_to_json(result.summary, result.as_of)
     return jsonify(body)
