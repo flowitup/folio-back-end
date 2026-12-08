@@ -73,10 +73,10 @@ from app.application.projects.ports import ProjectSpent, ProjectSpentReaderPort
 from app.domain.labor.banked_hours_bonus import bonus_for_banked_hours
 from app.infrastructure.adapters.sqlalchemy_labor_entry import bonus_rates_by_worker_month
 from app.infrastructure.database.invoice_spend_rules import (
-    is_company_paid,
     items_total,
     load_company_paid_method_ids,
     load_personal_method_ids,
+    spend_purse,
 )
 from app.infrastructure.database.models.invoice import InvoiceModel
 from app.infrastructure.database.models.labor_entry import LaborEntryModel
@@ -258,14 +258,16 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
             company_id = company_by_project.get(pid)
             company_paid_ids = methods_by_company.get(company_id, set()) if company_id else set()
             personal_ids = personal_methods_by_company.get(company_id, set()) if company_id else set()
-            if is_company_paid(
+            purse = spend_purse(
                 payment_method_id=row.payment_method_id,
                 refundable_status=row.refundable_status,
                 refunded_by=row.refunded_by,
                 company_paid_ids=company_paid_ids,
-            ):
+                personal_ids=personal_ids,
+            )
+            if purse == "company":
                 credits[pid] = credits.get(pid, zero) + amount
-            elif row.payment_method_id is not None and row.payment_method_id in personal_ids:
+            elif purse == "personal":
                 # Same personal-purse predicate as sum_spent_split (a company-reimbursed row
                 # was already taken by the company branch above).
                 personal[pid] = personal.get(pid, zero) + amount

@@ -15,8 +15,10 @@ from app.api.v1._company_activity import notify_admins
 from app.api.openapi import openapi_doc
 from app.api.v1.invoices import invoice_bp
 from app.api.v1.invoices.bank_credit_fields import bank_credit_meta, enrich_bank_refunded_client_by_name
+from app.api.v1.invoices.purse_spend_fields import spent_by_purse_and_type_meta
 from app.api.v1.invoices.schemas import (
     CreateInvoiceSchema,
+    InvoiceListResponse,
     LaborPaymentsSummarySchema,
     ListInvoicesFilterQuery,
     UpdateInvoiceSchema,
@@ -289,6 +291,7 @@ def _enrich_invoice_with_personal_payment(
 @openapi_doc(
     summary="List invoices for a project, optionally filtered by ?type=/?service_month=/?worker_id=",
     query=ListInvoicesFilterQuery,
+    responses={200: InvoiceListResponse},
     tags=["invoices"],
 )
 @jwt_required()
@@ -388,6 +391,12 @@ def list_invoices(project_id: str):
     company_spent_raw, personal_spent_raw = container.invoice_repository.sum_spent_split(project_uuid)
     company_spent_total = money(company_spent_raw)
     personal_spent_total = money(personal_spent_raw)
+    # S3-BE-11: the same spend by purse (company, personal, no purse) and by type, with
+    # counts — the parts of "Đã chi" for the explainer and the money flow. A spend figure,
+    # visible like the two totals above; a restricted member gets zeros (below).
+    spent_by_purse_and_type = spent_by_purse_and_type_meta(
+        container.invoice_repository.sum_spent_by_purse_and_type(project_uuid)
+    )
 
     # Resolve company once; reuse for company_name, paid_by_company/paid_by_personal
     # enrichment, and the payment-method-id lookups below (was resolved 3x before).
@@ -475,6 +484,7 @@ def list_invoices(project_id: str):
             "funds_released_personal_total": funds_released_personal_total,
             "personal_spent_total": personal_spent_total,
             "company_cash_advanced_total": company_cash_advanced_total,
+            "spent_by_purse_and_type": spent_by_purse_and_type,
             **bank_credit,
             "company_name": company_name,
             "restricted": False,
@@ -520,6 +530,7 @@ def _empty_invoice_list() -> dict:
         "funds_released_personal_total": 0.0,
         "personal_spent_total": 0.0,
         "company_cash_advanced_total": 0.0,
+        "spent_by_purse_and_type": spent_by_purse_and_type_meta(None),
         **bank_credit_meta(None),
         "company_name": None,
     }

@@ -25,6 +25,9 @@ from app.infrastructure.database.invoice_spend_rules import (
     items_total,
     load_company_paid_method_ids,
     load_personal_method_ids,
+    SPEND_PURSES,
+    SPEND_TYPES,
+    spend_purse,
 )
 from app.infrastructure.database.models.invoice import InvoiceModel
 from app.infrastructure.database.models.invoice_number_counter import InvoiceNumberCounterModel
@@ -596,6 +599,69 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
 
         # Never report a negative spent total; refunds can exceed spend per bucket.
         return {pid: (max(b[0], zero), max(b[1], zero)) for pid, b in sums.items()}
+
+    def sum_spent_by_purse_and_type(self, project_id: UUID) -> dict[str, dict]:
+        """Spend of one project by purse and by kind, in one scan (S3-BE-11).
+
+        Each non-released_funds invoice goes to the purse ``spend_purse`` gives it (the
+        projects reader's split: company, personal, or no purse). An expense adds to its
+        own kind and counts once; a credit note (type ``return``) nets the kind of the
+        invoice it refunds or is applied to (else materials_services), counts in no kind,
+        and is listed under ``credit_notes`` (the web's "Chi theo loại" and unassigned
+        rules). Answer: ``{purse: {"by_type": {kind: (total, count)}, "credit_notes":
+        (total, count)}}``, signed, no floor: the caller floors the purse total.
+        """
+        zero = Decimal("0")
+        company_id = _company_by_project(self._session, [project_id]).get(project_id)
+        company_ids = {company_id} if company_id is not None else set()
+        company_paid_ids = load_company_paid_method_ids(self._session, company_ids).get(company_id, set())
+        personal_ids = load_personal_method_ids(self._session, company_ids).get(company_id, set())
+        out: dict[str, dict] = {
+            purse: {"by_type": {kind: (zero, 0) for kind in SPEND_TYPES}, "credit_notes": (zero, 0)}
+            for purse in SPEND_PURSES
+        }
+        rows = (
+            self._session.query(
+                InvoiceModel.id,
+                InvoiceModel.type,
+                InvoiceModel.items,
+                InvoiceModel.payment_method_id,
+                InvoiceModel.refundable_status,
+                InvoiceModel.refunded_by,
+                InvoiceModel.refunds_invoice_id,
+                InvoiceModel.applied_to_invoice_id,
+            )
+            .filter(
+                InvoiceModel.project_id == project_id,
+                InvoiceModel.type != InvoiceType.RELEASED_FUNDS.value,
+            )
+            .all()
+        )
+        type_by_id = {row.id: row.type for row in rows}
+        for row in rows:
+            purse = out[
+                spend_purse(
+                    payment_method_id=row.payment_method_id,
+                    refundable_status=row.refundable_status,
+                    refunded_by=row.refunded_by,
+                    company_paid_ids=company_paid_ids,
+                    personal_ids=personal_ids,
+                )
+            ]
+            amount = items_total(row.items)
+            if row.type == InvoiceType.RETURN.value:
+                source = row.refunds_invoice_id or row.applied_to_invoice_id
+                kind = type_by_id.get(source) if source is not None else None
+                if kind not in SPEND_TYPES:
+                    kind = InvoiceType.MATERIALS_SERVICES.value
+                total, count = purse["by_type"][kind]
+                purse["by_type"][kind] = (total + amount, count)
+                notes_total, notes_count = purse["credit_notes"]
+                purse["credit_notes"] = (notes_total + amount, notes_count + 1)
+            else:
+                total, count = purse["by_type"].get(row.type, (zero, 0))
+                purse["by_type"][row.type] = (total + amount, count + 1)
+        return out
 
     def sum_company_spent(self, project_id: UUID) -> Decimal:
         """Sum amounts the company spent (net) directly on a project.

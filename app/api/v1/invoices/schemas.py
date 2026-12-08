@@ -288,3 +288,74 @@ __all__ = [
     "LaborPaymentsSummarySchema",
     "ErrorResponse",
 ]
+
+
+# ---------------------------------------------------------------------------
+# GET /projects/<id>/invoices — the list answer (S3-BE-11, wave 2)
+# ---------------------------------------------------------------------------
+
+
+class SpendCellSchema(BaseModel):
+    """An amount (euros, on the cent) and how many invoices make it."""
+
+    total: float
+    count: int
+
+
+class SpendByTypeSchema(BaseModel):
+    """Spend of one purse by kind. ``materials_services`` is net of the credit notes (avoir)."""
+
+    labor: SpendCellSchema
+    materials_services: SpendCellSchema
+    others: SpendCellSchema
+
+
+class PurseSpendSchema(BaseModel):
+    """Spend through one purse: ``total`` floored at 0 like the purse totals of the meta;
+    ``count`` = expenses (credit notes not counted); ``credit_notes`` = the notes netted into
+    ``by_type.materials_services`` (signed total, count)."""
+
+    total: float
+    count: int
+    by_type: SpendByTypeSchema
+    credit_notes: SpendCellSchema
+
+
+class SpentByPurseAndTypeSchema(BaseModel):
+    """The site's spend ("Đã chi") by purse and by kind. ``company.total`` = ``company_spent_total``,
+    ``personal.total`` = ``personal_spent_total``, ``unassigned.total`` = ``spent_unassigned`` of
+    ``GET /projects/<id>``; the three add up to its ``spent_invoiced``. Zeros for a restricted member."""
+
+    company: PurseSpendSchema
+    personal: PurseSpendSchema
+    unassigned: PurseSpendSchema
+
+
+def _invoice_list_response_model():
+    from pydantic import create_model
+
+    from app.api.v1.invoices.bank_credit_fields import BANK_CREDIT_META_FIELDS
+
+    bank_fields: dict = {}
+    for name in BANK_CREDIT_META_FIELDS:
+        bank_fields[f"bank_credit_{name}_total"] = (float, ...)
+        bank_fields[f"bank_credit_{name}_count"] = (int, ...)
+    return create_model(
+        "InvoiceListResponse",
+        __doc__="The invoice list of a site and its money meta (amounts in euros on the cent).",
+        invoices=(List[dict], ...),
+        total=(int, ...),
+        funds_released_total=(float, ...),
+        company_spent_total=(float, ...),
+        funds_released_company_total=(float, ...),
+        funds_released_personal_total=(float, ...),
+        personal_spent_total=(float, ...),
+        company_cash_advanced_total=(float, ...),
+        spent_by_purse_and_type=(SpentByPurseAndTypeSchema, ...),
+        company_name=(Optional[str], ...),
+        restricted=(bool, ...),
+        **bank_fields,
+    )
+
+
+InvoiceListResponse = _invoice_list_response_model()

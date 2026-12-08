@@ -229,6 +229,17 @@ class IInvoiceRepository(ABC):
         """
         ...
 
+    def sum_spent_by_purse_and_type(self, project_id: UUID) -> dict[str, dict]:
+        """Spend by purse and by kind, one scan (S3-BE-11).
+
+        ``{purse: {"by_type": {kind: (total, count)}, "credit_notes": (total, count)}}`` for
+        the purses ``company``, ``personal``, ``unassigned`` (the shared ``spend_purse`` rule)
+        and the kinds labor, materials_services, others. A credit note nets the kind of the
+        invoice it refunds or is applied to (else materials_services) and counts in no kind.
+        Signed totals, no floor.
+        """
+        raise NotImplementedError
+
     @abstractmethod
     def find_by_source_billing_document_id(self, source_doc_id: UUID) -> Optional[Invoice]:
         """Return the released_funds invoice auto-created for a paid facture, or None."""
