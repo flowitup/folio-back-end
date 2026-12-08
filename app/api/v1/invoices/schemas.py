@@ -333,11 +333,14 @@ class SpentByPurseAndTypeSchema(BaseModel):
 
 
 class MoneyFlowInflowSchema(BaseModel):
-    """One row of "Tiền vào quỹ": a source into a purse. ``source``: ``client_payments`` (Khách
-    trả), ``releases`` (Giải ngân typed by a user), ``bank_refunds`` (bank-refund releases) or
-    ``personal_added`` (Tiền cá nhân bỏ thêm: the part of the personal purse below zero, no
-    count). A release row is listed when the cell has at least one invoice; personal_added only
-    when above 0.00."""
+    """One row of "Tiền vào quỹ": a source into a purse. ``source``, with the bank card's names
+    (sprint-4 po.md §11.5 W3-5, W3-6): ``client_payments`` ("Khách trả"), ``releases`` ("Giải
+    ngân", typed by a user), ``releases_not_bank_money`` (a "Giải ngân" flagged "Không phải tiền
+    NH": in "Tiền vào quỹ" and in_total, never printed under "Giải ngân"; working words "Giải ngân
+    · không phải tiền NH"), ``bank_refunds`` ("Ngân hàng hoàn chi phí") or ``personal_added``
+    ("Tiền cá nhân bỏ thêm": the part of the personal purse below zero, no count). A release row
+    is listed when the cell has at least one invoice; personal_added only when above 0.00. A
+    client that does not know a ``source`` shows the block's error state, never drops the row."""
 
     source: str
     purse: str

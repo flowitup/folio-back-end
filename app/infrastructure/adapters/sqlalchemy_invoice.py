@@ -568,6 +568,7 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
 
         ``(source, purse) -> (total, count)``; source = the row's bank-credit kind
         (``client_payments``, ``releases`` for the "Giải ngân" rows typed by a user,
+        ``releases_not_bank_money`` for those flagged "Không phải tiền NH" (W3-6),
         ``bank_refunds``), purse = the rule of ``sum_funds_released_split`` (``_release_purse``),
         so the cells of a purse add up to its released total. Cash advances are not releases:
         left out, as from the two released totals.
@@ -588,10 +589,14 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
         )
         out: dict[tuple[str, str], tuple[Decimal, int]] = {}
         for m in rows:
-            kind = _model_to_entity(m).bank_credit_kind
+            entity = _model_to_entity(m)
+            kind = entity.bank_credit_kind
             if kind is None:
                 continue
-            key = (_RELEASE_SOURCES[kind], _release_purse(m, personal_paid_ids, company_paid_ids))
+            source = _RELEASE_SOURCES[kind]
+            if kind == BankCreditKind.MANUAL and entity.is_not_bank_money:
+                source = money_flow_rules.RELEASES_NOT_BANK_MONEY
+            key = (source, _release_purse(m, personal_paid_ids, company_paid_ids))
             total, count = out.get(key, (zero, 0))
             out[key] = (total + _items_total(m.items), count + 1)
         return out

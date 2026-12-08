@@ -209,22 +209,35 @@ _FLAG_ROW = {
 
 
 def _everything_but_the_flag(api: Session, pid: str, flagged_id: str) -> tuple[dict, list, dict]:
-    """The whole money answer minus what the flag may move: the three bank pairs and the
-    flagged row's own fields. "Purse figures unchanged" is proved by equality of the rest."""
+    """The whole money answer minus what the flag may move: the three bank pairs, the
+    flagged row's own fields and the source of its money-flow row (W3-6, checked apart in
+    ``_inflows``). "Purse figures unchanged" is proved by equality of the rest, the money
+    flow's totals, balances and identity included."""
     meta = _listing(api, pid)
     rows = sorted(
         ({k: v for k, v in r.items() if r["id"] != flagged_id or k not in _FLAG_ROW} for r in meta["invoices"]),
         key=lambda r: r["id"],
     )
     rest = {k: v for k, v in meta.items() if k not in _FLAG_META and k != "invoices"}
+    if rest.get("money_flow"):
+        rest["money_flow"] = {k: v for k, v in rest["money_flow"].items() if k != "inflows"}
     project = api.call("GET", f"/api/v1/projects/{pid}")
     return rest, rows, project
+
+
+def _inflows(api: Session, pid: str) -> dict:
+    """The money flow's "Tiền vào quỹ" rows of a site, keyed by (source, purse)."""
+    flow = _listing(api, pid)["money_flow"]
+    return {(r["source"], r["purse"]): (r["total"], r["count"]) for r in flow["inflows"]}
 
 
 def test_g11_flag_the_1500_row_gives_185000_then_unflag(flag_app, admin, vitry):
     pid = vitry["pid"]
     before = _listing(admin, pid)
     whole_before = _everything_but_the_flag(admin, pid, vitry["manual"])
+    inflows_before = _inflows(admin, pid)
+    (purse,) = [p for (source, p) in inflows_before if source == "releases"]
+    assert inflows_before[("releases", purse)] == ("1500.00", 1)
     body = _flag(admin, pid, vitry["manual"], True)
     assert body["not_bank_money"] is True
     assert body["not_bank_money_by"] == str(flag_app._admin_id)
@@ -241,6 +254,14 @@ def test_g11_flag_the_1500_row_gives_185000_then_unflag(flag_app, admin, vitry):
         # The purse figures do not move: everything but the three bank pairs and the
         # row's own flag fields is equal, the project's figures included.
         assert _everything_but_the_flag(admin, pid, vitry["manual"]) == whole_before
+        # W3-6: the flagged 1 500,00 € stays in "Tiền vào quỹ" (same purse, in_total and the
+        # identity unchanged, above) but leaves "Giải ngân": its own source, never "releases".
+        inflows = _inflows(admin, pid)
+        assert ("releases", purse) not in inflows
+        assert inflows[("releases_not_bank_money", purse)] == ("1500.00", 1)
+        assert {k: v for k, v in inflows.items() if k[0] != "releases_not_bank_money"} == {
+            k: v for k, v in inflows_before.items() if k[0] != "releases"
+        }
         for key in ("funds_released_total", "company_cash_advanced_total", "bank_credit_manual_total"):
             assert meta[key] == before[key], key
         # G20: then every client payment ticked: 185 000,00 − 93 061,68.
@@ -262,6 +283,7 @@ def test_g11_flag_the_1500_row_gives_185000_then_unflag(flag_app, admin, vitry):
     assert body["not_bank_money_at"] is None and body["not_bank_money_by"] is None
     assert body["bank_credit_drawn"] is True
     assert _remaining(admin, pid, "185000.00") == Decimal("183500.00")
+    assert _inflows(admin, pid) == inflows_before
 
 
 # ---------------------------------------------------------------------------

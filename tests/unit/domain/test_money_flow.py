@@ -136,3 +136,55 @@ def test_an_empty_site_balances_on_zeros_and_never_prints_minus_zero():
     assert str(flow.in_total) == "0.00" and str(flow.company_balance) == "0.00"
     assert str(flow.personal_balance) == "0.00" and str(flow.company_below_zero) == "0.00"
     assert flow.balanced is True
+
+
+def test_g11_a_flagged_release_is_its_own_row_in_the_same_purse_and_the_line_holds():
+    """W3-6 on G11 (Vitry with its 1 500,00 € "Giải ngân" flagged "Không phải tiền NH"): the
+    money reached the personal purse, so it stays in "Tiền vào quỹ" and in in_total, under its
+    own source and never under "Giải ngân"; balances, in_total and the identity are Vitry's."""
+    vitry = {("client_payments", "company"): (D("93061.68"), 2), ("releases", "personal"): (D("1500.00"), 1)}
+    g11 = {
+        ("client_payments", "company"): (D("93061.68"), 2),
+        ("releases_not_bank_money", "personal"): (D("1500.00"), 1),
+    }
+    common = dict(
+        cash_advanced=D("900.00"),
+        spent_company=D("87678.50"),
+        spent_personal=D("5184.60"),
+        purse_spend=_spend("87678.50", "5184.60", "1861.20"),
+    )
+    plain, flagged = money_flow(vitry, **common), money_flow(g11, **common)
+    assert flagged.inflows == (
+        Inflow("client_payments", "company", D("93061.68"), 2),
+        Inflow("releases_not_bank_money", "personal", D("1500.00"), 1),
+        Inflow("personal_added", "personal", D("3684.60"), None),
+    )
+    assert all(row.source != "releases" for row in flagged.inflows)
+    assert flagged.in_total == sum((row.total for row in flagged.inflows), D("0"))
+    assert (flagged.in_total, flagged.personal_balance, flagged.company_balance) == (
+        D("98246.28"),
+        D("-3684.60"),
+        D("4483.18"),
+    )
+    assert {k: v for k, v in vars(flagged).items() if k != "inflows"} == {
+        k: v for k, v in vars(plain).items() if k != "inflows"
+    }
+    assert flagged.balanced is True
+
+
+def test_a_flagged_and_a_plain_release_in_one_purse_are_two_rows():
+    flow = money_flow(
+        {
+            ("releases", "company"): (D("4000.00"), 2),
+            ("releases_not_bank_money", "company"): (D("1000.00"), 1),
+        },
+        cash_advanced=D("0"),
+        spent_company=D("4500.00"),
+        spent_personal=D("0"),
+        purse_spend=_spend("4500.00", "0", "0"),
+    )
+    assert flow.inflows == (
+        Inflow("releases", "company", D("4000.00"), 2),
+        Inflow("releases_not_bank_money", "company", D("1000.00"), 1),
+    )
+    assert (flow.in_total, flow.company_left, flow.balanced) == (D("5000.00"), D("500.00"), True)

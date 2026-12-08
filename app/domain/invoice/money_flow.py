@@ -7,9 +7,13 @@
     trong quỹ công ty] [+ {personal_left} còn trong quỹ cá nhân]
 
 - "Tiền vào quỹ": the releases that reached each purse, one row per source and purse (client
-  payments, "Giải ngân" releases typed by a user, bank-refund releases; the source is the
-  row's bank-credit kind), then "Tiền cá nhân bỏ thêm": the part of the personal purse below
-  zero, a plain amount, absent when that purse is at or above zero. ``in_total`` is their sum.
+  payments, "Giải ngân" releases typed by a user, the same flagged "Không phải tiền NH", bank-
+  refund releases; the source is the row's bank-credit kind and flag), then "Tiền cá nhân bỏ
+  thêm": the part of the personal purse below zero, a plain amount, absent when that purse is at
+  or above zero. ``in_total`` is their sum. A flagged "Giải ngân" reached its purse, so it stays
+  in "Tiền vào quỹ" and in ``in_total``, but never under "Giải ngân", whose count is the bank
+  card's releases (``sprint-4/po.md`` §11.5 W3-6): it is the split of one row, so the balances,
+  ``in_total`` and the identity do not change.
 - The two balances are the company overview's: ``company_purse_balance`` and
   ``personal_purse_balance`` on the same inputs (released per purse, the purse spend of the
   invoice-list meta, cash advanced), so ``purses`` here equals ``sites[].purses`` there.
@@ -34,8 +38,11 @@ CENT = Decimal("0.01")
 # Sources of the releases, in the order of the column "Tiền vào quỹ".
 CLIENT_PAYMENTS = "client_payments"
 RELEASES = "releases"
+# A "Giải ngân" typed by a user and flagged "Không phải tiền NH" (W3-6): money in the purse,
+# not a release of the bank.
+RELEASES_NOT_BANK_MONEY = "releases_not_bank_money"
 BANK_REFUNDS = "bank_refunds"
-RELEASE_SOURCES = (CLIENT_PAYMENTS, RELEASES, BANK_REFUNDS)
+RELEASE_SOURCES = (CLIENT_PAYMENTS, RELEASES, RELEASES_NOT_BANK_MONEY, BANK_REFUNDS)
 # "Tiền cá nhân bỏ thêm": not a release, the part of the personal purse below zero.
 PERSONAL_ADDED = "personal_added"
 COMPANY = "company"

@@ -233,7 +233,8 @@ class IInvoiceRepository(ABC):
         """The releases by source and purse, with counts (S3-BE-11, gate C6, the money flow).
 
         ``(source, purse) -> (total, count)``: source ``client_payments`` / ``releases`` /
-        ``bank_refunds`` (the row's bank-credit kind), purse ``company`` / ``personal`` by the
+        ``releases_not_bank_money`` / ``bank_refunds`` (the row's bank-credit kind; a manual row
+        flagged "Không phải tiền NH" is ``releases_not_bank_money``), purse ``company`` / ``personal`` by the
         rule of ``sum_funds_released_split``. Cash advances are left out. Raw totals.
         """
         raise NotImplementedError
