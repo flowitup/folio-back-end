@@ -49,6 +49,7 @@ from app.infrastructure.database.models.labor_month_closure import (
     LaborMonthClosureEditModel,
     LaborMonthClosureModel,
 )
+from app.infrastructure.database.models.labor_bulk_payment_batch import LaborBulkPaymentBatchModel
 from app.infrastructure.database.models.bibliotheque_supplier import BibliothequeSupplierModel
 from app.infrastructure.database.models.bibliotheque_product import BibliothequeProductModel
 from app.infrastructure.database.models.bibliotheque_purchase import BibliothequePurchaseModel
@@ -110,6 +111,7 @@ __all__ = [
     "LaborPaymentNoteModel",
     "LaborMonthClosureModel",
     "LaborMonthClosureEditModel",
+    "LaborBulkPaymentBatchModel",
     "BibliothequeSupplierModel",
     "BibliothequeProductModel",
     "BibliothequePurchaseModel",
