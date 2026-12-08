@@ -6,10 +6,19 @@ admin of its owning company, or a platform `*:*` holder, instead of the
 usual 403 the rest of the project-scoped API returns for a related-but-
 unauthorized caller — the roster's very existence must not leak to someone
 who has no relationship to the project at all.
+
+B8 (owner 11:40, `po.md` §12): a restricted member (see
+`app.api.v1.projects.labor_scope.labor_scope_for`: no `project:manage_labor`,
+no `project:view_pay`) sees today's crew of the site only — the workers with
+an attendance entry dated today (logged or waiting for approval); a worker
+with no entry is not listed. On any other day such a caller sees their own
+line only, and only when it has an entry. Managers, administrators and
+`view_pay` holders get the whole roster, as before.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from uuid import UUID
 
 from flask import jsonify, request
@@ -22,7 +31,9 @@ from app.api.v1.labor._labor_validation_error_helper import _error_response
 from app.api.v1.labor._labor_validation_error_helper import parse_iso_date as _parse_date
 from app.api.v1.labor.roster_schemas import RosterQuery, RosterResponse, RosterRowResponse
 from app.api.v1.projects.decorators import _is_platform_admin
-from app.application.labor.get_day_roster_usecase import GetDayRosterRequest
+from app.api.v1.projects.labor_scope import LaborScope, labor_scope_for
+from app.application.labor.get_day_roster_usecase import STATUS_ABSENT, GetDayRosterRequest, RosterRow
+from app.domain.time import business_today
 from wiring import get_container
 
 
@@ -74,6 +85,10 @@ def get_day_roster(project_id: str):
     if rows is None:
         return _error_response("NotFound", f"Project {project_id} not found", 404)
 
+    scope = labor_scope_for(project_uuid)
+    if scope.restricted:
+        rows = _todays_crew_only(rows, scope, target_date)
+
     return jsonify(
         RosterResponse(
             rows=[
@@ -88,3 +103,15 @@ def get_day_roster(project_id: str):
             ]
         ).model_dump()
     )
+
+
+def _todays_crew_only(rows: list[RosterRow], scope: LaborScope, target_date: date) -> list[RosterRow]:
+    """B8: what a restricted member may see of the day's roster.
+
+    A row is kept only when the worker has an entry that day (status present or
+    pending; "absent" is the use case's row for a worker with no entry), and,
+    on a day other than today, only the caller's own line. "Today" is
+    `business_today()`, the date the attendance routes already use.
+    """
+    is_today = target_date == business_today()
+    return [row for row in rows if row.status != STATUS_ABSENT and (is_today or scope.allows_worker(row.worker_id))]

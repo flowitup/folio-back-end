@@ -8,7 +8,8 @@ tests/api/test_authz_resolver_integration.py and tests/api/test_projects_tenancy
 
 Covers the plan's D3 acceptance criteria:
   - admin / manager / member assigned to the project → 200, exact 5-field
-    whitelist per row, never rate/cost/amount/daily_rate/total.
+    whitelist per row, never rate/cost/amount/daily_rate/total; since B8 the
+    member's 200 holds today's logged crew only (test_labor_roster_b8.py).
   - member of the SAME company but NOT assigned to the project → 404.
   - admin of a DIFFERENT company (no relation to project_a) → 404.
   - authenticated user with no company relationship anywhere → 404.
@@ -273,10 +274,16 @@ def test_manager_assigned_sees_full_roster(client, manager_assigned_h, roster_ap
     assert len(resp.get_json()["rows"]) == 3
 
 
-def test_member_assigned_sees_full_roster(client, member_assigned_h, roster_app):
+def test_member_assigned_sees_todays_crew_only(client, member_assigned_h, roster_app, monkeypatch):
+    # B8: a member (no manage_labor, no view_pay) sees only the workers with an entry
+    # dated today; the worker with no entry is not listed (more in test_labor_roster_b8.py).
+    monkeypatch.setattr("app.api.v1.labor.roster_routes.business_today", lambda: date.fromisoformat(ROSTER_DATE))
     resp = client.get(_roster_url(roster_app._project_a_id), headers=member_assigned_h)
     assert resp.status_code == 200
-    assert len(resp.get_json()["rows"]) == 3
+    assert set(_rows_by_worker(resp.get_json())) == {
+        str(roster_app._worker_full_id),
+        str(roster_app._worker_pending_id),
+    }
 
 
 # ---------------------------------------------------------------------------
