@@ -19,6 +19,9 @@ BANK_CREDIT_META_FIELDS = (
     "bank_refund",
     "client_payments",
     "client_payments_refunded",
+    # S3-BE-11: the client payments the bank has not refunded (client_payments minus
+    # client_payments_refunded), so the web reads it instead of subtracting.
+    "client_payments_unrefunded",
     # S3-BE-10, the flag "Không phải tiền NH": manual rows deducted / not deducted.
     "manual_drawn",
     "manual_not_bank",

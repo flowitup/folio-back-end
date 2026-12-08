@@ -28,7 +28,8 @@ class BankCreditSums:
     """Totals (raw Decimals) and row counts of a project's releases, by bank-credit kind.
 
     Invariants: drawn = manual_drawn + bank_refund + client_payments_refunded,
-    manual = manual_drawn + manual_not_bank, and
+    manual = manual_drawn + manual_not_bank,
+    client_payments = client_payments_refunded + client_payments_unrefunded, and
     manual + bank_refund + client_payments = the project's funds_released_total.
     """
 
@@ -42,6 +43,10 @@ class BankCreditSums:
     client_payments_count: int = 0
     client_payments_refunded_total: Decimal = _ZERO
     client_payments_refunded_count: int = 0
+    # The complement (S3-BE-11, TL review of WB): client payments the bank has not
+    # refunded to the client, so no client subtracts one sum from the other.
+    client_payments_unrefunded_total: Decimal = _ZERO
+    client_payments_unrefunded_count: int = 0
     manual_drawn_total: Decimal = _ZERO
     manual_drawn_count: int = 0
     manual_not_bank_total: Decimal = _ZERO
@@ -82,6 +87,8 @@ def sum_bank_credit(invoices: Iterable[Invoice]) -> BankCreditSums:
         client_payments_count=counts[BankCreditKind.CLIENT_PAYMENT],
         client_payments_refunded_total=refunded_total,
         client_payments_refunded_count=refunded_count,
+        client_payments_unrefunded_total=totals[BankCreditKind.CLIENT_PAYMENT] - refunded_total,
+        client_payments_unrefunded_count=counts[BankCreditKind.CLIENT_PAYMENT] - refunded_count,
         manual_drawn_total=totals[BankCreditKind.MANUAL] - not_bank_total,
         manual_drawn_count=counts[BankCreditKind.MANUAL] - not_bank_count,
         manual_not_bank_total=not_bank_total,
