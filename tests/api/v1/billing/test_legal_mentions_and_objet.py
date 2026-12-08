@@ -638,9 +638,13 @@ def test_a_later_label_change_never_changes_a_new_facture_already_made(
     assert new_row_9 in later_pdf and ROW_9 not in later_pdf
     assert new_row_9 in [_plain(v) for v in _xlsx_values(inv_client, admin_token, later["id"])]
 
-    # A copy without stored labels (made before H8) still prints, with the registry's label of the day.
+    # A copy without stored labels (made before H8) still prints, with the registry's label of the day:
+    # PDF text and XLSX cells (PO Note 3 of 16:23Z; the judges' two documents on the test database).
     _drop_stored_lines(invitation_app, facture["id"])
     old_copy_pdf = _pdf_lines(inv_client, admin_token, facture["id"])
     assert new_row_9 in old_copy_pdf and ROW_9 not in old_copy_pdf
     assert sum(line.startswith(BUILT_IN_NOTE_START) for line in old_copy_pdf) == 1
+    old_copy_cells = [_plain(v) for v in _xlsx_values(inv_client, admin_token, facture["id"])]
+    assert new_row_9 in old_copy_cells and ROW_9 not in old_copy_cells
+    assert sum(cell.startswith(BUILT_IN_NOTE_START) for cell in old_copy_cells) == 1
     _set_mentions(inv_client, admin_token, invitation_app, {})
