@@ -631,12 +631,35 @@ def get_project_users(project_id: str):
         return jsonify(ErrorResponse(error="Forbidden", message="Access denied", status_code=403).model_dump()), 403
 
     users = container.project_repository.get_project_users(UUID(project_id))
+    # D1: a worker of this site does not read the others' e-mail (see _contact_hidden).
+    hidden = _contact_hidden(UUID(project_id), user_id)
 
     return jsonify(
         ProjectUsersListResponse(
-            users=[ProjectUserResponse(id=str(u[0]), email=u[1]) for u in users], total=len(users)
+            users=[ProjectUserResponse(id=str(u[0]), email=None if hidden(u[0]) else u[1]) for u in users],
+            total=len(users),
         ).model_dump()
     )
+
+
+def _contact_hidden(project_id: UUID, caller_id: UUID):
+    """D1, scope A (owner card answered 17:36Z): a worker gets the site's team by name and role only.
+
+    A worker ("thợ") of this site is a caller in B8's restricted scope (no ``project:manage_labor``,
+    no ``project:view_pay``) who is ALSO linked to a worker row of this site
+    (``labor_scope.caller_is_site_worker``). For such a caller the e-mail and the phone of the other
+    rows are left out; the caller's own row stays whole. Everyone else reads every contact as
+    before: company admins, managers, ``view_pay`` holders, and a plain member who is not linked
+    to a worker row of this site (linked elsewhere or nowhere).
+
+    Returns a predicate on a row's user id: True when that row's e-mail and phone are left out.
+    """
+    from app.api.v1.projects.labor_scope import caller_is_site_worker
+
+    if not caller_is_site_worker(project_id):
+        return lambda _row_user_id: False
+    # Ids compared without dashes: on SQLite the raw members query reads them as 32 hex characters.
+    return lambda row_user_id: str(row_user_id).replace("-", "") != str(caller_id).replace("-", "")
 
 
 @projects_bp.route("/<project_id>/users", methods=["POST"])
@@ -751,17 +774,19 @@ def get_project_members(project_id: UUID):
             )
             rows = list(rows) + list(extra)
 
+    # D1: a worker of this site reads names and roles only (see _contact_hidden); same keys.
+    hidden = _contact_hidden(project_id, user_id)
     members = [
         {
             "user_id": str(row[0]),
-            "email": row[1],
+            "email": None if hidden(row[0]) else row[1],
             "display_name": row[2],
             "role_name": row[3],
             # A raw text() read hands back a string on SQLite and a datetime on Postgres.
             "joined_at": (row[4].isoformat() if hasattr(row[4], "isoformat") else row[4]) if row[4] else None,
             # Phone-only accounts carry a placeholder email; the phone is what
             # identifies them, so clients can show it instead.
-            "phone": row[5],
+            "phone": None if hidden(row[0]) else row[5],
             # Company admins reach every project of the company: they cannot be removed from one.
             "is_company_admin": row[3] == "admin",
         }

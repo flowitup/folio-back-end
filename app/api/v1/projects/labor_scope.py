@@ -70,6 +70,18 @@ def labor_scope_for(project_id: UUID | str) -> LaborScope:
     return LaborScope(restricted=True, worker_id=worker.id if worker is not None else None)
 
 
+def caller_is_site_worker(project_id: UUID | str) -> bool:
+    """D1, scope A (owner card answered 2026-12-08 17:36Z): is the current JWT caller a worker of this site?
+
+    True when B8's scope is restricted (no ``project:manage_labor``, no ``project:view_pay``) AND
+    the caller is linked to a worker row of this project. Such a caller gets the other people of
+    the site by name and role only, never their e-mail or phone. Company admins, managers,
+    ``view_pay`` holders and a plain member who is not linked to a worker row of this site: False.
+    """
+    scope = labor_scope_for(project_id)
+    return scope.restricted and scope.worker_id is not None
+
+
 def restricted_forbidden():
     """Uniform 403 body for endpoints closed to restricted members."""
     return (

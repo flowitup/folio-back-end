@@ -106,10 +106,10 @@ class ErrorResponse(BaseModel):
 
 
 class ProjectUserResponse(BaseModel):
-    """User associated with a project."""
+    """User associated with a project. ``email`` is null for a worker of the site, except their own (D1)."""
 
     id: str
-    email: str
+    email: Optional[str] = None
 
 
 class ProjectUsersListResponse(BaseModel):
