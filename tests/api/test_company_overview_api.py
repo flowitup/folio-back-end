@@ -170,3 +170,36 @@ def test_not_an_admin_of_this_company_is_refused(overview_app, email):
 
 def test_unknown_company_is_404(overview_app):
     assert _get(overview_app, "ov_admin@test.com", str(uuid4())).status_code == 404
+
+
+def test_a_site_whose_read_fails_is_named_and_the_others_are_kept(overview_app, monkeypatch):
+    """TL review S1: a real failing SQL statement in one site's read (the session is rolled
+    back, then the sites are read one by one): that site is failed and named, never zero,
+    the others keep their figures, the totals are withheld. The same run on PostgreSQL
+    (aborted transaction) is in sprint-4/dev/backend.md (``probe_failed_site.py``)."""
+    from uuid import UUID
+
+    from app import db
+    from app.infrastructure.database.repositories.sqlalchemy_company_overview_reader import (
+        SqlAlchemyCompanyOverviewReader,
+    )
+
+    broken = UUID(overview_app._ids["Binh"])
+    real_spend = SqlAlchemyCompanyOverviewReader.spend
+
+    def spend(self, project_ids):
+        if broken in project_ids:
+            db.session.execute(text("SELECT * FROM s3be11_no_such_table"))
+        return real_spend(self, project_ids)
+
+    monkeypatch.setattr(SqlAlchemyCompanyOverviewReader, "spend", spend)
+    resp = _get(overview_app, "ov_admin@test.com", overview_app._company_id)
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert body["failed_sites"] == [{"id": str(broken), "name": "Binh"}]
+    assert [s["status"] for s in body["sites"]] == ["ok", "failed", "ok"]
+    binh = body["sites"][1]
+    assert binh["budget"] is None and binh["refunds"] is None and binh["purses"] is None
+    assert body["sites"][0]["budget"]["spent"] == "470.00"
+    assert body["sites"][2]["budget"]["spent"] == "200.00"
+    assert body["totals"] is None
