@@ -203,3 +203,19 @@ def test_a_site_whose_read_fails_is_named_and_the_others_are_kept(overview_app, 
     assert body["sites"][0]["budget"]["spent"] == "470.00"
     assert body["sites"][2]["budget"]["spent"] == "200.00"
     assert body["totals"] is None
+
+
+def test_when_no_site_can_be_computed_the_answer_is_503(overview_app, monkeypatch):
+    """TL review should-fix 1: an outage is not nine failed sites; the page shows its error."""
+    from app import db
+    from app.infrastructure.database.repositories.sqlalchemy_company_overview_reader import (
+        SqlAlchemyCompanyOverviewReader,
+    )
+
+    def spend(self, project_ids):
+        db.session.execute(text("SELECT * FROM s3be11_no_such_table"))
+
+    monkeypatch.setattr(SqlAlchemyCompanyOverviewReader, "spend", spend)
+    resp = _get(overview_app, "ov_admin@test.com", overview_app._company_id)
+    assert resp.status_code == 503, resp.get_data(as_text=True)
+    assert resp.get_json()["error"] == "ServiceUnavailable"
