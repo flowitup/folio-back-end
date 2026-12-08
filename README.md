@@ -106,6 +106,20 @@ uv run mypy .      # report-only in CI — does not fail the build
 uv run pytest
 ```
 
+#### Money golden cases
+
+`tests/fixtures/money_golden_cases.json` pins the owner's decided money rules as small worked cases: bank credit left (credit − every release, the automatic "Khách đã trả" rows of paid factures included), the budget's "Còn lại" (budget − every expense, personal ones included; wages count once paid) and wages month by month (an overpaid month is never netted against an unpaid one). Each case lists what is entered (`setup`), what the API answers (`api`) and the figures the screens must show (`expected`). `tests/api/test_money_golden_cases.py` builds every case through the API and checks both blocks, so a change to a money rule in the API fails it until the file is updated on purpose. Open questions (refund totals, `labor_unpaid` across months, labor payments without a service month) are deliberately left out.
+
+The web (Vitest) and mobile (Jest) apps will replay the same file in a later wave: a copy of it sits next to their tests, each case's `api` block stands in for the API's JSON (keys such as `w1` or `f1` become ids), and their own helpers must reproduce `expected` on the cent:
+
+| Rule | Web (`folio-front-end`) | Mobile (`folio-mobile-app`) |
+|---|---|---|
+| `bank_credit_remaining` | `computeBankReleaseMetrics(budget, funds_released_total).remaining` in `src/lib/dashboard/bank-release-metrics.ts` | `computeBankReleaseMetrics` and `computeClientPaid` in `src/lib/dashboard/bank-release-metrics.ts` |
+| `budget_remaining` | `computeSpentTotal` + `computeBudgetMetrics(...).left` in `src/lib/dashboard/overview-metrics.ts`; `summaryRow` in `src/lib/projects/company-summary.ts` | `computeSpentTotal` + `computeBudgetMetrics(...).left` in `src/lib/dashboard/overview-metrics.ts` |
+| `wages_month_by_month` | `monthSettlement` per month in `src/lib/labor/month-settlement.ts` | `buildWorkerSalaryMonths` + `salaryTotals` (`remaining` is what is owed, `overpaid` the excess) in `src/lib/labor/worker-salary-months.ts` |
+
+Change a figure only together with the owner's decision behind it: in this file first, then copy it to both apps. A copy that differs from this one is stale.
+
 ### Configuration
 
 The most useful settings, configured through environment variables:

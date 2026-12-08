@@ -1,0 +1,374 @@
+{
+  "about": "Golden money cases: small projects, what the API answers for them, and the figures every screen must show under the owner's decided money rules. tests/api/test_money_golden_cases.py builds each case through the API and checks both blocks; the web (Vitest) and mobile (Jest) suites replay the 'api' block through their own helpers and compare with 'expected'. See README.md, 'Money golden cases'.",
+  "version": 1,
+  "currency": "EUR",
+  "conventions": {
+    "money": "Euros as JSON numbers with at most two decimals. Compare on the cent.",
+    "keys": "Workers ('w1') and factures ('f1') are named by keys local to a case. A replay maps each key to an id of its own; 'source_billing_document' holds the key of the facture a release row came from, or null.",
+    "setup": "What is entered, through the API. 'ledger' rows become POST /projects/{id}/invoices, 'factures' become billing documents moved to their status, 'attendance' becomes full or half days on the first weekdays of the month.",
+    "api": "What the API answers for the case, in the shape the clients read: GET /projects/{id}, GET /projects/{id}/invoices, GET /projects/{id}/labor-monthly-summary, GET /projects/{id}/labor-payments-summary, GET /billing-documents/{id}. Only the fields a rule needs are listed; rows are compared as a set.",
+    "expected": "The figures the screens show, derived from the 'api' block by the case's rule."
+  },
+  "rules": {
+    "bank_credit_remaining": {
+      "decided": "Owner, 2026-11-24",
+      "rule": "Bank credit left = credit (project.budget) − every released_funds row, the automatic 'Khách đã trả' rows of paid factures included. That is funds_released_total as the API returns it.",
+      "figures": "credit = project.budget; released = invoices.funds_released_total; client_paid = Σ release rows with a source_billing_document (shown on its own line, never subtracted a second time); remaining = credit − released, not clamped at zero."
+    },
+    "budget_remaining": {
+      "decided": "Owner (standing rule)",
+      "rule": "Budget 'Còn lại' = budget − every expense, whoever paid it: company, personal or no purse. Labor counts once the wages are recorded as a paid labor invoice; attendance not yet paid does not lower it.",
+      "figures": "budget = project.budget; spent = Σ total_amount of the labor, materials_services and others rows = project.spent_invoiced; remaining = budget − spent."
+    },
+    "wages_month_by_month": {
+      "decided": "Owner, 2026-10-18",
+      "rule": "Each month's wages stand alone: an overpaid month is not netted against an unpaid one, and an overpayment is not carried into the next month.",
+      "figures": "Per worker and service month: earned = labor-monthly-summary total_cost, paid = labor-payments-summary paid; owed = max(0, earned − paid); overpaid = max(0, paid − earned). Totals add the months up: owed and overpaid are two separate sums, never earned − paid."
+    }
+  },
+  "not_covered": [
+    "Refund totals ('Chờ hoàn' company and bank channels, refundable_amount): open owner question Q2 (T-04, T-06).",
+    "The project-level labor_unpaid, which today nets months per worker: open owner question Q1 (T-03).",
+    "Labor payments without a service month: open owner question Q1.",
+    "Cash advances, returns (avoirs) and bank-refund releases: not part of the three rules above."
+  ],
+  "payment_methods": {
+    "bank_transfer": {"label": "Chuyển khoản ngân hàng", "purse": "company"},
+    "company_card": {"label": "Thẻ công ty", "purse": "company"},
+    "owner_pocket": {"label": "Tiền túi anh Minh", "purse": "personal"},
+    "cash": {"label": "Tiền mặt", "purse": null}
+  },
+  "cases": [
+    {
+      "id": "bank-credit-client-payment-counts",
+      "rule": "bank_credit_remaining",
+      "title": "A paid facture's 'Khách đã trả' row counts against the bank credit like a bank release; a facture only sent counts for nothing",
+      "setup": {
+        "project": {"name": "Golden – Nhà phố Montreuil", "address": "12 rue des Lilas, 93100 Montreuil", "budget": 185000.00},
+        "ledger": [
+          {
+            "type": "released_funds",
+            "issue_date": "2026-07-01",
+            "recipient_name": "Ngân hàng",
+            "payment_method": "bank_transfer",
+            "items": [{"description": "Giải ngân đợt 1", "quantity": 1, "unit_price": 60000.00, "vat_rate": 0}]
+          },
+          {
+            "type": "released_funds",
+            "issue_date": "2026-09-15",
+            "recipient_name": "Ngân hàng",
+            "payment_method": null,
+            "items": [{"description": "Giải ngân đợt 2", "quantity": 1, "unit_price": 25000.00, "vat_rate": 0}]
+          }
+        ],
+        "factures": [
+          {
+            "key": "f1",
+            "status": "paid",
+            "issue_date": "2026-10-05",
+            "recipient_name": "Anh Pierre Martin",
+            "items": [
+              {"description": "Lát gạch phòng khách (m²)", "quantity": "40", "unit_price": "45.50", "vat_rate": "10"},
+              {"description": "Keo dán gạch (bao)", "quantity": "2.5", "unit_price": "19.99", "vat_rate": "20"},
+              {"description": "Công lắp đặt", "quantity": "1", "unit_price": "3000", "vat_rate": "10"}
+            ]
+          },
+          {
+            "key": "f2",
+            "status": "sent",
+            "issue_date": "2026-11-20",
+            "recipient_name": "Anh Pierre Martin",
+            "items": [{"description": "Sơn hoàn thiện tầng 1", "quantity": "1", "unit_price": "8000", "vat_rate": "10"}]
+          }
+        ]
+      },
+      "api": {
+        "project": {"budget": 185000.00},
+        "invoices": {
+          "funds_released_total": 90361.98,
+          "rows": [
+            {"type": "released_funds", "total_amount": 60000.00, "source_billing_document": null, "is_cash_advance": false},
+            {"type": "released_funds", "total_amount": 25000.00, "source_billing_document": null, "is_cash_advance": false},
+            {"type": "released_funds", "total_amount": 5361.98, "source_billing_document": "f1", "is_cash_advance": false}
+          ]
+        },
+        "billing_documents": {
+          "f1": {"status": "paid", "total_ttc": 5361.98},
+          "f2": {"status": "sent", "total_ttc": 8800.00}
+        }
+      },
+      "expected": {"credit": 185000.00, "released": 90361.98, "client_paid": 5361.98, "remaining": 94638.02}
+    },
+    {
+      "id": "bank-credit-overdrawn-by-client-payments",
+      "rule": "bank_credit_remaining",
+      "title": "Two paid factures take the released total past the credit: what is left goes negative, it is not clamped",
+      "setup": {
+        "project": {"name": "Golden – Căn hộ Ivry", "address": "8 avenue Danielle Casanova, 94200 Ivry-sur-Seine", "budget": 50000.00},
+        "ledger": [
+          {
+            "type": "released_funds",
+            "issue_date": "2026-08-03",
+            "recipient_name": "Ngân hàng",
+            "payment_method": "bank_transfer",
+            "items": [{"description": "Giải ngân đợt 1", "quantity": 1, "unit_price": 30000.00, "vat_rate": 0}]
+          }
+        ],
+        "factures": [
+          {
+            "key": "f1",
+            "status": "paid",
+            "issue_date": "2026-09-10",
+            "recipient_name": "Chị Claire Dubois",
+            "items": [{"description": "Đợt 1: phá dỡ và xây thô", "quantity": "1", "unit_price": "12000", "vat_rate": "10"}]
+          },
+          {
+            "key": "f2",
+            "status": "paid",
+            "issue_date": "2026-10-22",
+            "recipient_name": "Chị Claire Dubois",
+            "items": [{"description": "Đợt 2: điện nước", "quantity": "1", "unit_price": "8000", "vat_rate": "10"}]
+          }
+        ]
+      },
+      "api": {
+        "project": {"budget": 50000.00},
+        "invoices": {
+          "funds_released_total": 52000.00,
+          "rows": [
+            {"type": "released_funds", "total_amount": 30000.00, "source_billing_document": null, "is_cash_advance": false},
+            {"type": "released_funds", "total_amount": 13200.00, "source_billing_document": "f1", "is_cash_advance": false},
+            {"type": "released_funds", "total_amount": 8800.00, "source_billing_document": "f2", "is_cash_advance": false}
+          ]
+        },
+        "billing_documents": {
+          "f1": {"status": "paid", "total_ttc": 13200.00},
+          "f2": {"status": "paid", "total_ttc": 8800.00}
+        }
+      },
+      "expected": {"credit": 50000.00, "released": 52000.00, "client_paid": 22000.00, "remaining": -2000.00}
+    },
+    {
+      "id": "budget-remaining-counts-every-purse",
+      "rule": "budget_remaining",
+      "title": "Company, personal and no-purse expenses all lower 'Còn lại'; a release does not, and neither does a month of attendance not yet paid",
+      "setup": {
+        "project": {"name": "Golden – Nhà Saint-Maur", "address": "5 rue du Pont de Créteil, 94100 Saint-Maur-des-Fossés", "budget": 120000.00},
+        "workers": [{"key": "w1", "name": "Trần Văn Hùng", "daily_rate": 120.00}],
+        "attendance": [
+          {"worker": "w1", "month": "2026-10", "full_days": 20, "half_days": 0},
+          {"worker": "w1", "month": "2026-11", "full_days": 5, "half_days": 0}
+        ],
+        "ledger": [
+          {
+            "type": "released_funds",
+            "issue_date": "2026-09-01",
+            "recipient_name": "Ngân hàng",
+            "payment_method": "bank_transfer",
+            "items": [{"description": "Giải ngân đợt 1", "quantity": 1, "unit_price": 50000.00, "vat_rate": 0}]
+          },
+          {
+            "type": "materials_services",
+            "issue_date": "2026-10-06",
+            "recipient_name": "Point P Saint-Maur",
+            "payment_method": "company_card",
+            "items": [
+              {"description": "Gạch lát nền 60x60 (m²)", "quantity": 85, "unit_price": 32.90, "vat_rate": 20},
+              {"description": "Keo dán gạch (bao)", "quantity": 12, "unit_price": 14.75, "vat_rate": 20}
+            ]
+          },
+          {
+            "type": "materials_services",
+            "issue_date": "2026-10-09",
+            "recipient_name": "Leroy Merlin",
+            "payment_method": "owner_pocket",
+            "items": [{"description": "Ống PVC và co nối", "quantity": 1, "unit_price": 412.35, "vat_rate": 20}]
+          },
+          {
+            "type": "others",
+            "issue_date": "2026-10-20",
+            "recipient_name": "Thuê container",
+            "payment_method": null,
+            "items": [{"description": "Thuê container rác 10 m³", "quantity": 1, "unit_price": 380.00, "vat_rate": 20}]
+          },
+          {
+            "type": "labor",
+            "issue_date": "2026-11-05",
+            "recipient_name": "Trần Văn Hùng",
+            "payment_method": "owner_pocket",
+            "worker": "w1",
+            "service_month": "2026-10",
+            "items": [{"description": "Lương tháng 10/2026", "quantity": 1, "unit_price": 2400.00, "vat_rate": 0}]
+          }
+        ]
+      },
+      "api": {
+        "project": {
+          "budget": 120000.00,
+          "spent_invoiced": 6919.02,
+          "spent_by_credits": 3568.20,
+          "spent_personal": 2894.82,
+          "spent_unassigned": 456.00
+        },
+        "invoices": {
+          "funds_released_total": 50000.00,
+          "company_spent_total": 3568.20,
+          "personal_spent_total": 2894.82,
+          "rows": [
+            {"type": "released_funds", "total_amount": 50000.00, "paid_by_company": true, "paid_by_personal": false},
+            {"type": "materials_services", "total_amount": 3568.20, "paid_by_company": true, "paid_by_personal": false},
+            {"type": "materials_services", "total_amount": 494.82, "paid_by_company": false, "paid_by_personal": true},
+            {"type": "others", "total_amount": 456.00, "paid_by_company": false, "paid_by_personal": false},
+            {"type": "labor", "total_amount": 2400.00, "paid_by_company": false, "paid_by_personal": true}
+          ]
+        }
+      },
+      "expected": {"budget": 120000.00, "spent": 6919.02, "remaining": 113080.98}
+    },
+    {
+      "id": "wages-overpaid-month-next-to-unpaid-month",
+      "rule": "wages_month_by_month",
+      "title": "October paid 500 too much (a cash advance on top of the full salary), November not paid yet: 1 200 owed and 500 overpaid, never 700",
+      "setup": {
+        "project": {"name": "Golden – Nhà Vitry", "address": "21 rue Jules Ferry, 94400 Vitry-sur-Seine", "budget": 90000.00},
+        "workers": [{"key": "w1", "name": "Hoàng Văn Sơn", "daily_rate": 120.00}],
+        "attendance": [
+          {"worker": "w1", "month": "2026-09", "full_days": 21, "half_days": 0},
+          {"worker": "w1", "month": "2026-10", "full_days": 22, "half_days": 0},
+          {"worker": "w1", "month": "2026-11", "full_days": 9, "half_days": 2}
+        ],
+        "ledger": [
+          {
+            "type": "labor",
+            "issue_date": "2026-10-05",
+            "recipient_name": "Hoàng Văn Sơn",
+            "payment_method": "bank_transfer",
+            "worker": "w1",
+            "service_month": "2026-09",
+            "items": [{"description": "Lương tháng 9/2026", "quantity": 1, "unit_price": 2520.00, "vat_rate": 0}]
+          },
+          {
+            "type": "labor",
+            "issue_date": "2026-10-16",
+            "recipient_name": "Hoàng Văn Sơn",
+            "payment_method": "cash",
+            "worker": "w1",
+            "service_month": "2026-10",
+            "items": [{"description": "Ứng lương tháng 10/2026 (tiền mặt)", "quantity": 1, "unit_price": 500.00, "vat_rate": 0}]
+          },
+          {
+            "type": "labor",
+            "issue_date": "2026-11-05",
+            "recipient_name": "Hoàng Văn Sơn",
+            "payment_method": "bank_transfer",
+            "worker": "w1",
+            "service_month": "2026-10",
+            "items": [{"description": "Lương tháng 10/2026", "quantity": 1, "unit_price": 2640.00, "vat_rate": 0}]
+          }
+        ]
+      },
+      "api": {
+        "invoices": {
+          "rows": [
+            {"type": "labor", "worker": "w1", "service_month": "2026-09-01", "total_amount": 2520.00},
+            {"type": "labor", "worker": "w1", "service_month": "2026-10-01", "total_amount": 500.00},
+            {"type": "labor", "worker": "w1", "service_month": "2026-10-01", "total_amount": 2640.00}
+          ]
+        },
+        "labor_monthly_summary": [
+          {"year": 2026, "month": 9, "workers": [{"worker": "w1", "days_worked": 21, "total_cost": 2520.00}]},
+          {"year": 2026, "month": 10, "workers": [{"worker": "w1", "days_worked": 22, "total_cost": 2640.00}]},
+          {"year": 2026, "month": 11, "workers": [{"worker": "w1", "days_worked": 10, "total_cost": 1200.00}]}
+        ],
+        "labor_payments_summary": [
+          {"year": 2026, "month": 9, "workers": [{"worker": "w1", "paid": 2520.00}]},
+          {"year": 2026, "month": 10, "workers": [{"worker": "w1", "paid": 3140.00}]}
+        ]
+      },
+      "expected": {
+        "workers": {
+          "w1": {
+            "months": [
+              {"month": "2026-09", "earned": 2520.00, "paid": 2520.00, "owed": 0.00, "overpaid": 0.00},
+              {"month": "2026-10", "earned": 2640.00, "paid": 3140.00, "owed": 0.00, "overpaid": 500.00},
+              {"month": "2026-11", "earned": 1200.00, "paid": 0.00, "owed": 1200.00, "overpaid": 0.00}
+            ],
+            "totals": {"earned": 6360.00, "paid": 5660.00, "owed": 1200.00, "overpaid": 500.00}
+          }
+        }
+      }
+    },
+    {
+      "id": "wages-paid-month-without-attendance",
+      "rule": "wages_month_by_month",
+      "title": "A July advance with no attendance is a July overpayment; it does not settle September's shortfall: 200 owed and 50 overpaid, never 150",
+      "setup": {
+        "project": {"name": "Golden – Nhà Créteil", "address": "3 allée des Pervenches, 94000 Créteil", "budget": 60000.00},
+        "workers": [{"key": "w1", "name": "Lê Văn Bình", "daily_rate": 150.00}],
+        "attendance": [
+          {"worker": "w1", "month": "2026-08", "full_days": 4, "half_days": 0},
+          {"worker": "w1", "month": "2026-09", "full_days": 2, "half_days": 0}
+        ],
+        "ledger": [
+          {
+            "type": "labor",
+            "issue_date": "2026-07-24",
+            "recipient_name": "Lê Văn Bình",
+            "payment_method": "cash",
+            "worker": "w1",
+            "service_month": "2026-07",
+            "items": [{"description": "Ứng tiền xe tháng 7/2026", "quantity": 1, "unit_price": 50.00, "vat_rate": 0}]
+          },
+          {
+            "type": "labor",
+            "issue_date": "2026-09-04",
+            "recipient_name": "Lê Văn Bình",
+            "payment_method": "bank_transfer",
+            "worker": "w1",
+            "service_month": "2026-08",
+            "items": [{"description": "Lương tháng 8/2026", "quantity": 1, "unit_price": 600.00, "vat_rate": 0}]
+          },
+          {
+            "type": "labor",
+            "issue_date": "2026-10-02",
+            "recipient_name": "Lê Văn Bình",
+            "payment_method": "bank_transfer",
+            "worker": "w1",
+            "service_month": "2026-09",
+            "items": [{"description": "Lương tháng 9/2026 (đợt 1)", "quantity": 1, "unit_price": 100.00, "vat_rate": 0}]
+          }
+        ]
+      },
+      "api": {
+        "invoices": {
+          "rows": [
+            {"type": "labor", "worker": "w1", "service_month": "2026-07-01", "total_amount": 50.00},
+            {"type": "labor", "worker": "w1", "service_month": "2026-08-01", "total_amount": 600.00},
+            {"type": "labor", "worker": "w1", "service_month": "2026-09-01", "total_amount": 100.00}
+          ]
+        },
+        "labor_monthly_summary": [
+          {"year": 2026, "month": 8, "workers": [{"worker": "w1", "days_worked": 4, "total_cost": 600.00}]},
+          {"year": 2026, "month": 9, "workers": [{"worker": "w1", "days_worked": 2, "total_cost": 300.00}]}
+        ],
+        "labor_payments_summary": [
+          {"year": 2026, "month": 7, "workers": [{"worker": "w1", "paid": 50.00}]},
+          {"year": 2026, "month": 8, "workers": [{"worker": "w1", "paid": 600.00}]},
+          {"year": 2026, "month": 9, "workers": [{"worker": "w1", "paid": 100.00}]}
+        ]
+      },
+      "expected": {
+        "workers": {
+          "w1": {
+            "months": [
+              {"month": "2026-07", "earned": 0.00, "paid": 50.00, "owed": 0.00, "overpaid": 50.00},
+              {"month": "2026-08", "earned": 600.00, "paid": 600.00, "owed": 0.00, "overpaid": 0.00},
+              {"month": "2026-09", "earned": 300.00, "paid": 100.00, "owed": 200.00, "overpaid": 0.00}
+            ],
+            "totals": {"earned": 900.00, "paid": 750.00, "owed": 200.00, "overpaid": 50.00}
+          }
+        }
+      }
+    }
+  ]
+}
