@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any, Optional
 
 from app.application.invoice.dtos import money
-from app.domain.invoice.money_flow import MoneyFlow
+from app.domain.invoice.money_flow import MoneyFlow, cents
 from app.infrastructure.database.invoice_spend_rules import SPEND_PURSES, SPEND_TYPES
 
 
@@ -56,11 +56,45 @@ def purse_spend_totals(cells: Optional[dict[str, dict]]) -> dict[str, Decimal]:
     return out
 
 
-def money_flow_meta(flow: Optional[MoneyFlow]) -> Optional[dict[str, Any]]:
+def spent_by_type_across_purses(cells: Optional[dict[str, dict]]) -> dict[str, tuple[Decimal, int]]:
+    """Each type of ``spent_by_purse_and_type`` with its three purse cells added (the diagram's
+    right-hand nodes, TL ruling of 00:02Z, wave 4): ``total`` = the three cells as served (each
+    to the cent, signed, net of the credit notes), ``count`` = their counts. The three totals
+    add up to ``spent`` whenever no purse is floored (a purse whose cells add up to less than
+    zero is 0.00 in ``spent``)."""
+    zero = Decimal("0")
+    cells = cells or {}
+    out: dict[str, tuple[Decimal, int]] = {}
+    for kind in SPEND_TYPES:
+        total, count = zero, 0
+        for purse in SPEND_PURSES:
+            cell_total, cell_count = ((cells.get(purse) or {}).get("by_type") or {}).get(kind, (zero, 0))
+            total += cents(cell_total)
+            count += cell_count
+        out[kind] = (cents(total), count)
+    return out
+
+
+def credit_notes_across_purses(cells: Optional[dict[str, dict]]) -> tuple[Decimal, int]:
+    """The credit notes of the three purses added: the three ``credit_notes`` cells as served
+    (same sign). They are inside ``spent_by_type`` already, netted from their type."""
+    zero = Decimal("0")
+    total, count = zero, 0
+    for purse in SPEND_PURSES:
+        notes_total, notes_count = ((cells or {}).get(purse) or {}).get("credit_notes") or (zero, 0)
+        total += cents(notes_total)
+        count += notes_count
+    return cents(total), count
+
+
+def money_flow_meta(flow: Optional[MoneyFlow], cells: Optional[dict[str, dict]] = None) -> Optional[dict[str, Any]]:
     """Serialize the money flow (gate C6): amounts as strings with two decimals, like the
-    overview and ``labor-owed-workers`` ("98246.28", signed "-3684.60"); None stays None."""
+    overview and ``labor-owed-workers`` ("98246.28", signed "-3684.60"); None stays None.
+    ``cells``: the repository's spend cells, the source of ``spent_by_type`` and
+    ``credit_notes`` (the same cells ``spent_by_purse_and_type`` serializes)."""
     if flow is None:
         return None
+    notes_total, notes_count = credit_notes_across_purses(cells)
     return {
         "inflows": [
             {"source": row.source, "purse": row.purse, "total": str(row.total), "count": row.count}
@@ -75,4 +109,11 @@ def money_flow_meta(flow: Optional[MoneyFlow]) -> Optional[dict[str, Any]]:
         "personal_left": str(flow.personal_left),
         "purses": {"company": str(flow.company_balance), "personal": str(flow.personal_balance)},
         "balanced": flow.balanced,
+        "purse_in": {"company": str(flow.company_in), "personal": str(flow.personal_in)},
+        "spent_by_type": {
+            kind: {"total": str(total), "count": count}
+            for kind, (total, count) in spent_by_type_across_purses(cells).items()
+        },
+        "credit_notes": {"total": str(notes_total), "count": notes_count},
+        "cash_advanced_count": flow.cash_advanced_count,
     }

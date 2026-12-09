@@ -22,6 +22,11 @@
 - ``balanced``: both sides equal to the cent with every term rounded half up to the cent first,
   as printed. Clients print the line only when it is true; otherwise the block shows its error
   state. No term is ever made on screen.
+- The diagram's node labels are served too (TL ruling of 00:02Z, wave 4), so no client adds
+  terms: ``company_in`` / ``personal_in`` ("vào" of each purse) are the inflow rows of that
+  purse added (``personal_added`` included), and add up to ``in_total``; ``cash_advanced_count``
+  is the number of cash advances behind ``cash_advanced`` (every row counted, as the inflow
+  counts).
 """
 
 from __future__ import annotations
@@ -85,6 +90,9 @@ class MoneyFlow:
     company_balance: Decimal
     personal_balance: Decimal
     balanced: bool
+    company_in: Decimal = ZERO
+    personal_in: Decimal = ZERO
+    cash_advanced_count: int = 0
 
 
 def money_flow(
@@ -93,6 +101,7 @@ def money_flow(
     spent_company: Decimal,
     spent_personal: Decimal,
     purse_spend: Mapping[str, Decimal],
+    cash_advanced_count: int = 0,
 ) -> MoneyFlow:
     """Build the money flow of one site.
 
@@ -101,6 +110,7 @@ def money_flow(
     the purse spend of the balances (``company_spent_total`` / ``personal_spent_total``).
     ``purse_spend``: ``company`` / ``personal`` / ``unassigned`` totals of
     ``spent_by_purse_and_type`` ("đã chi" by purse, floored at 0 as served).
+    ``cash_advanced_count``: the cash-advance rows behind ``cash_advanced``.
     """
     released_company = sum((released.get((source, COMPANY), (ZERO, 0))[0] for source in RELEASE_SOURCES), ZERO)
     released_personal = sum((released.get((source, PERSONAL), (ZERO, 0))[0] for source in RELEASE_SOURCES), ZERO)
@@ -138,4 +148,7 @@ def money_flow(
         company_balance=cents(company_balance),
         personal_balance=cents(personal_balance),
         balanced=left == right,
+        company_in=cents(sum((row.total for row in rows if row.purse == COMPANY), ZERO)),
+        personal_in=cents(sum((row.total for row in rows if row.purse == PERSONAL), ZERO)),
+        cash_advanced_count=cash_advanced_count,
     )

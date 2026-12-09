@@ -601,6 +601,21 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
             out[key] = (total + _items_total(m.items), count + 1)
         return out
 
+    def count_cash_advances(self, project_id: UUID) -> int:
+        """The project's cash advances, counted (S3-BE-11, the money flow): the released_funds
+        rows flagged ``is_cash_advance``, the rows ``sum_funds_released_split`` adds up into
+        ``cash_advanced_total``."""
+        return int(
+            self._session.query(func.count(InvoiceModel.id))
+            .filter(
+                InvoiceModel.project_id == project_id,
+                InvoiceModel.type == InvoiceType.RELEASED_FUNDS.value,
+                InvoiceModel.is_cash_advance.is_(True),
+            )
+            .scalar()
+            or 0
+        )
+
     def sum_spent_split(self, project_id: UUID) -> tuple[Decimal, Decimal]:
         """Compute (company_spent_total, personal_spent_total) in a single scan.
 

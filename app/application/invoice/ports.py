@@ -239,6 +239,12 @@ class IInvoiceRepository(ABC):
         """
         raise NotImplementedError
 
+    def count_cash_advances(self, project_id: UUID) -> int:
+        """The cash advances ("Tiền mặt ứng trước") of the project, counted: the released_funds
+        rows flagged ``is_cash_advance``, the rows behind ``cash_advanced_total`` (S3-BE-11, the
+        money flow's ``cash_advanced_count``). Every row counts, as the inflow counts."""
+        raise NotImplementedError
+
     def sum_spent_by_purse_and_type(self, project_id: UUID) -> dict[str, dict]:
         """Spend by purse and by kind, one scan (S3-BE-11).
 

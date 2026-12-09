@@ -355,6 +355,32 @@ class MoneyFlowPursesSchema(BaseModel):
     personal: str
 
 
+class MoneyFlowPurseInSchema(BaseModel):
+    """ "vào" of each purse, added by the server (the diagram's middle nodes): the ``inflows`` rows
+    of that purse, ``personal_added`` included. ``company`` + ``personal`` = ``in_total``."""
+
+    company: str
+    personal: str
+
+
+class MoneyFlowCellSchema(BaseModel):
+    """A total (string with two decimals) and the count of rows behind it."""
+
+    total: str
+    count: int
+
+
+class MoneyFlowSpentByTypeSchema(BaseModel):
+    """Each type of ``spent_by_purse_and_type`` with its three purse cells added (the diagram's
+    right-hand nodes): ``total`` = the three cells as served, signed, net of the credit notes;
+    ``count`` = their counts. The three totals add up to ``spent`` whenever no purse is floored
+    (a purse whose cells add up to less than zero counts 0.00 in ``spent``)."""
+
+    labor: MoneyFlowCellSchema
+    materials_services: MoneyFlowCellSchema
+    others: MoneyFlowCellSchema
+
+
 class MoneyFlowSchema(BaseModel):
     """Block 3 and the money-flow diagram (gate C6); amounts are strings with two decimals.
 
@@ -364,7 +390,13 @@ class MoneyFlowSchema(BaseModel):
     nhân (a term of 0.00 is not printed). ``in_total`` = the sum of ``inflows``; ``spent`` = the
     three purse totals of ``spent_by_purse_and_type``. ``balanced`` is true when both sides are
     equal to the cent as printed: print the line only then, else the block's error state.
-    Null when the caller does not see the budget."""
+    Null when the caller does not see the budget.
+
+    The diagram's node labels, served so no client adds terms: ``purse_in`` ("vào" of each
+    purse), ``spent_by_type`` (each type across the three purses), ``credit_notes`` (the notes of
+    the three purses, same sign as their cells, already netted inside ``spent_by_type``: never
+    taken off twice) and ``cash_advanced_count`` (the cash advances behind ``cash_advanced``; 0
+    when there is none)."""
 
     inflows: List[MoneyFlowInflowSchema]
     in_total: str
@@ -376,6 +408,10 @@ class MoneyFlowSchema(BaseModel):
     personal_left: str
     purses: MoneyFlowPursesSchema
     balanced: bool
+    purse_in: MoneyFlowPurseInSchema
+    spent_by_type: MoneyFlowSpentByTypeSchema
+    credit_notes: MoneyFlowCellSchema
+    cash_advanced_count: int
 
 
 def _invoice_list_response_model():

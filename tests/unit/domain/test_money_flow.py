@@ -188,3 +188,48 @@ def test_a_flagged_and_a_plain_release_in_one_purse_are_two_rows():
         Inflow("releases_not_bank_money", "company", D("1000.00"), 1),
     )
     assert (flow.in_total, flow.company_left, flow.balanced) == (D("5000.00"), D("500.00"), True)
+
+
+def test_vitry_purse_in_and_cash_advances_are_served_node_labels():
+    """TL ruling of 00:02Z (wave 4): "vào" of each purse is its inflow rows added, so the
+    personal purse reads 5 184,60 € (1 500,00 Giải ngân + 3 684,60 bỏ thêm) with no client sum;
+    Vitry's 900,00 € of cash advances are 2 rows ("2 lần")."""
+    flow = money_flow(
+        {("client_payments", "company"): (D("93061.68"), 2), ("releases", "personal"): (D("1500.00"), 1)},
+        cash_advanced=D("900.00"),
+        spent_company=D("87678.50"),
+        spent_personal=D("5184.60"),
+        purse_spend=_spend("87678.50", "5184.60", "1861.20"),
+        cash_advanced_count=2,
+    )
+    assert (flow.company_in, flow.personal_in) == (D("93061.68"), D("5184.60"))
+    assert flow.company_in + flow.personal_in == flow.in_total == D("98246.28")
+    assert (flow.cash_advanced, flow.cash_advanced_count) == (D("900.00"), 2)
+
+
+def test_golden_ivry_company_below_zero_and_a_bank_refund():
+    """Ivry (27 rue Marat), live on :5100 on 2026-12-09: 33 600,00 € Giải ngân into the company
+    purse, 273,00 € Ngân hàng hoàn chi phí and 5 972,13 € bỏ thêm into the personal purse;
+    39 845,13 + 1 817,52 + 53 878,77 = 95 541,42 đã chi; no cash advance."""
+    flow = money_flow(
+        {("releases", "company"): (D("33600.00"), 1), ("bank_refunds", "personal"): (D("273.00"), 1)},
+        cash_advanced=D("0"),
+        spent_company=D("87478.77"),
+        spent_personal=D("6245.13"),
+        purse_spend=_spend("87478.77", "6245.13", "1817.52"),
+    )
+    assert flow.inflows == (
+        Inflow("releases", "company", D("33600.00"), 1),
+        Inflow("bank_refunds", "personal", D("273.00"), 1),
+        Inflow("personal_added", "personal", D("5972.13"), None),
+    )
+    assert (flow.in_total, flow.company_below_zero, flow.spent) == (D("39845.13"), D("53878.77"), D("95541.42"))
+    assert (flow.company_in, flow.personal_in) == (D("33600.00"), D("6245.13"))
+    assert flow.company_in + flow.personal_in == flow.in_total
+    assert (flow.cash_advanced, flow.cash_advanced_count) == (D("0.00"), 0)
+    assert flow.balanced is True
+
+
+def test_an_empty_site_has_zero_node_labels():
+    flow = money_flow({}, D("0"), D("0"), D("0"), _spend("0", "0", "0"))
+    assert (str(flow.company_in), str(flow.personal_in), flow.cash_advanced_count) == ("0.00", "0.00", 0)

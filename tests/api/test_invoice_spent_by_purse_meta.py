@@ -265,6 +265,8 @@ def test_the_list_answer_is_in_the_openapi_document(purse_app):
     props = doc["components"]["schemas"]["InvoiceListResponse"]["properties"]
     assert "spent_by_purse_and_type" in props and "bank_credit_client_payments_unrefunded_total" in props
     assert "money_flow" in props and "MoneyFlowSchema" in doc["components"]["schemas"]
+    flow_props = doc["components"]["schemas"]["MoneyFlowSchema"]["properties"]
+    assert {"purse_in", "spent_by_type", "credit_notes", "cash_advanced_count"} <= set(flow_props)
     assert "SpentByPurseAndTypeSchema" in doc["components"]["schemas"]
 
 
@@ -289,10 +291,144 @@ def test_the_money_flow_balances_on_the_fixture(purse_app):
         "personal_left": "0.00",
         "purses": {"company": "3385.00", "personal": "-200.00"},
         "balanced": True,
+        # The diagram's node labels (TL ruling of 00:02Z, wave 4): "vào" of each purse, each
+        # type across the three purses, the credit notes inside them, the cash advances counted.
+        "purse_in": {"company": "5000.00", "personal": "240.00"},
+        "spent_by_type": {
+            "labor": {"total": "990.00", "count": 1},
+            "materials_services": {"total": "585.00", "count": 5},
+            "others": {"total": "30.00", "count": 1},
+        },
+        "credit_notes": {"total": "-35.00", "count": 2},
+        "cash_advanced_count": 1,
     }
     # The same releases as the meta's purse totals, the same cash advance.
     assert meta["funds_released_company_total"] == 5000.0 and meta["funds_released_personal_total"] == 40.0
     assert meta["company_cash_advanced_total"] == 300.0
+
+
+def _c(value) -> int:
+    return round(float(value) * 100)
+
+
+def test_the_node_labels_are_the_sums_of_what_is_served_beside_them(purse_app):
+    """Each new field equals the served figures it stands for, to the cent: ``purse_in`` the
+    inflow rows of its purse (both = ``in_total``), ``spent_by_type`` the three purse cells of
+    ``spent_by_purse_and_type`` (the three = ``spent``), ``credit_notes`` the three note cells."""
+    meta = _get(purse_app, "sp_admin@test.com", f"/api/v1/projects/{purse_app._site_id}/invoices")
+    flow, cells = meta["money_flow"], meta["spent_by_purse_and_type"]
+    for purse in ("company", "personal"):
+        rows = [row for row in flow["inflows"] if row["purse"] == purse]
+        assert _c(flow["purse_in"][purse]) == sum(_c(row["total"]) for row in rows)
+    assert sum(_c(v) for v in flow["purse_in"].values()) == _c(flow["in_total"])
+    for kind, node in flow["spent_by_type"].items():
+        assert _c(node["total"]) == sum(_c(cells[p]["by_type"][kind]["total"]) for p in cells)
+        assert node["count"] == sum(cells[p]["by_type"][kind]["count"] for p in cells)
+    assert sum(_c(node["total"]) for node in flow["spent_by_type"].values()) == _c(flow["spent"])
+    assert _c(flow["credit_notes"]["total"]) == sum(_c(cells[p]["credit_notes"]["total"]) for p in cells)
+    assert flow["credit_notes"]["count"] == sum(cells[p]["credit_notes"]["count"] for p in cells)
+
+
+def _vitry_cells(D):
+    zero = (D("0"), 0)
+    return {
+        "company": {
+            "by_type": {
+                "labor": (D("62202.50"), 41),
+                "materials_services": (D("25283.40"), 38),
+                "others": (D("192.60"), 4),
+            },
+            "credit_notes": zero,
+        },
+        "personal": {
+            "by_type": {"labor": (D("3600.00"), 1), "materials_services": (D("1584.60"), 3), "others": zero},
+            "credit_notes": zero,
+        },
+        "unassigned": {
+            "by_type": {"labor": zero, "materials_services": (D("1861.20"), 6), "others": zero},
+            "credit_notes": (D("-94.80"), 1),
+        },
+    }
+
+
+def test_golden_vitry_and_ivry_node_labels():
+    """Golden, the live cells of :5100 on 2026-12-09 (owner, GET): Vitry reads 65 802,50 /
+    28 729,20 / 192,60 (= 94 724,30 đã chi) with 1 note of 94,80 inside; Ivry (27 rue Marat)
+    55 685,00 / 39 658,32 / 198,10 (= 95 541,42) with 1 note of 5,04 inside."""
+    from decimal import Decimal as D
+
+    from app.api.v1.invoices.purse_spend_fields import credit_notes_across_purses, spent_by_type_across_purses
+
+    vitry = spent_by_type_across_purses(_vitry_cells(D))
+    assert vitry == {
+        "labor": (D("65802.50"), 42),
+        "materials_services": (D("28729.20"), 47),
+        "others": (D("192.60"), 4),
+    }
+    assert sum(total for total, _ in vitry.values()) == D("94724.30")
+    assert credit_notes_across_purses(_vitry_cells(D)) == (D("-94.80"), 1)
+
+    zero = (D("0"), 0)
+    ivry_cells = {
+        "company": {
+            "by_type": {
+                "labor": (D("52807.50"), 37),
+                "materials_services": (D("34473.17"), 28),
+                "others": (D("198.10"), 4),
+            },
+            "credit_notes": zero,
+        },
+        "personal": {
+            "by_type": {"labor": (D("2877.50"), 3), "materials_services": (D("3367.63"), 4), "others": zero},
+            "credit_notes": zero,
+        },
+        "unassigned": {
+            "by_type": {"labor": zero, "materials_services": (D("1817.52"), 4), "others": zero},
+            "credit_notes": (D("-5.04"), 1),
+        },
+    }
+    ivry = spent_by_type_across_purses(ivry_cells)
+    assert ivry == {
+        "labor": (D("55685.00"), 40),
+        "materials_services": (D("39658.32"), 36),
+        "others": (D("198.10"), 4),
+    }
+    assert sum(total for total, _ in ivry.values()) == D("95541.42")
+    assert credit_notes_across_purses(ivry_cells) == (D("-5.04"), 1)
+
+
+def test_a_purse_floored_at_zero_keeps_its_negative_cell_in_its_type():
+    """A purse whose cells add up to less than zero (only a credit note) is 0.00 in ``spent``,
+    but its cell stays in its type: the types equal their cells, and then add up to less than
+    ``spent`` by that cell. Nothing is floored twice and no cell is dropped."""
+    from decimal import Decimal as D
+
+    from app.api.v1.invoices.purse_spend_fields import (
+        credit_notes_across_purses,
+        purse_spend_totals,
+        spent_by_type_across_purses,
+    )
+
+    zero = (D("0"), 0)
+    cells = {
+        "company": {
+            "by_type": {"labor": (D("100.00"), 1), "materials_services": zero, "others": zero},
+            "credit_notes": zero,
+        },
+        "personal": {
+            "by_type": {"labor": zero, "materials_services": (D("-10.00"), 0), "others": zero},
+            "credit_notes": (D("-10.00"), 1),
+        },
+    }
+    types = spent_by_type_across_purses(cells)
+    assert types["materials_services"] == (D("-10.00"), 0)
+    assert sum(purse_spend_totals(cells).values()) == D("100.00")
+    assert sum(total for total, _ in types.values()) == D("90.00")
+    assert credit_notes_across_purses(cells) == (D("-10.00"), 1)
+    assert spent_by_type_across_purses(None) == {
+        kind: (D("0.00"), 0) for kind in ("labor", "materials_services", "others")
+    }
+    assert credit_notes_across_purses(None) == (D("0.00"), 0)
 
 
 def test_the_money_flow_purses_are_the_company_overview_ones(purse_app):

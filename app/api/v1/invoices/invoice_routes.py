@@ -382,6 +382,7 @@ def list_invoices(project_id: str):
         bank_credit = bank_credit_meta(container.invoice_repository.sum_bank_credit(project_uuid))
         # Gate C6: the same releases by source and purse, for the money flow below.
         released_by_source = container.invoice_repository.sum_funds_released_by_source(project_uuid)
+        cash_advanced_count = container.invoice_repository.count_cash_advances(project_uuid)
     else:
         # Without project:view_budget the scan is skipped entirely — the caller
         # gets zeros, not a narrowed figure they could difference against spend.
@@ -391,6 +392,7 @@ def list_invoices(project_id: str):
         company_cash_advanced_total = 0.0
         bank_credit = bank_credit_meta(None)
         released_by_source = None
+        cash_advanced_count = 0
 
     company_spent_raw, personal_spent_raw = container.invoice_repository.sum_spent_split(project_uuid)
     company_spent_total = money(company_spent_raw)
@@ -412,7 +414,9 @@ def list_invoices(project_id: str):
                 company_spent_raw,
                 personal_spent_raw,
                 purse_spend_totals(spend_cells),
-            )
+                cash_advanced_count,
+            ),
+            spend_cells,
         )
 
     # Resolve company once; reuse for company_name, paid_by_company/paid_by_personal
