@@ -9,7 +9,10 @@ the company page and the site pages read one rule:
 - ``refunds``   → ``SQLAlchemyInvoiceRepository.materials_services_refund_by_projects``
   (the "Hoàn tiền" summary's per-row rule);
 - ``documents`` → the billing documents of the sites, one query, deserialized as the
-  billing repository does (TTC totals from the domain document).
+  billing repository does (TTC totals from the domain document);
+- ``workers``   → every worker row of the sites with its person (``workers.person_id`` →
+  ``persons``), one query: the key is the person's id, or the row's own id when the row has
+  no person (never a join by name); the name is the person's, else the row's.
 """
 
 from __future__ import annotations
@@ -21,12 +24,14 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.application.companies.overview import CompanyOverviewReaderPort, OverviewSite, PurseSums
+from app.application.companies.overview import CompanyOverviewReaderPort, OverviewSite, OverviewWorker, PurseSums
 from app.application.projects.ports import ProjectSpent
 from app.domain.invoice.refund_channels import RefundLanes
 from app.infrastructure.adapters.sqlalchemy_invoice import SQLAlchemyInvoiceRepository
 from app.infrastructure.database.models.billing_document import BillingDocumentModel
+from app.infrastructure.database.models.person import PersonModel
 from app.infrastructure.database.models.project import ProjectModel
+from app.infrastructure.database.models.worker import WorkerModel
 from app.infrastructure.database.repositories.sqlalchemy_project_spent_reader import SqlAlchemyProjectSpentReader
 from app.infrastructure.database.serializers.billing_serializers import deserialize_orm_to_doc
 
@@ -78,6 +83,30 @@ class SqlAlchemyCompanyOverviewReader(CompanyOverviewReaderPort):
         stmt = select(BillingDocumentModel).where(BillingDocumentModel.project_id.in_(project_ids))
         for row in self._session.execute(stmt).scalars().all():
             out.setdefault(row.project_id, []).append(deserialize_orm_to_doc(row))
+        return out
+
+    def workers(self, project_ids: List[UUID]) -> Dict[UUID, Dict[UUID, OverviewWorker]]:
+        out: Dict[UUID, Dict[UUID, OverviewWorker]] = {pid: {} for pid in project_ids}
+        if not project_ids:
+            return out
+        rows = (
+            self._session.query(
+                WorkerModel.id,
+                WorkerModel.project_id,
+                WorkerModel.name,
+                WorkerModel.person_id,
+                PersonModel.name.label("person_name"),
+            )
+            .outerjoin(PersonModel, PersonModel.id == WorkerModel.person_id)
+            .filter(WorkerModel.project_id.in_(project_ids))
+            .all()
+        )
+        for r in rows:
+            if r.person_id is not None:
+                who = OverviewWorker(key=str(r.person_id), name=r.person_name or r.name)
+            else:
+                who = OverviewWorker(key=str(r.id), name=r.name)
+            out.setdefault(r.project_id, {})[r.id] = who
         return out
 
     def reset(self) -> None:

@@ -10,6 +10,14 @@ The company below has three sites:
 
 Expected totals: budget 1 500, spent 750, spent on budgeted 550, remaining 950; the company
 still owes 350 + 120 (2 expenses, 1 site); the bank still owes 350 (1 expense, 1 site).
+
+Wages still owed (days logged, nothing paid, so "spent" does not move): one person "Minh" has a
+worker row on "An" (2 days of 10/2026 and 1 of 11/2026 at 100) and one on "Binh" (1 day of
+11/2026 at 120.50); "Lan" works on "Cuc" with no person (1 day of 11/2026 at 80.25), and
+another row named "Minh" on "Cuc" has no person either (1 half day of 11/2026 at 99.90 =
+49.95): it is not joined to the person by its name.
+Expected: Minh 420.50 on An and Binh (10/2026 + 11/2026), then Lan 80.25, then the other Minh
+49.95; 420.50 + 80.25 + 49.95 = 550.70 in all (10/2026 200.00, 11/2026 350.70).
 Rights: company admin 200; manager, member and the admin of another company 403; an
 unknown company 404.
 """
@@ -42,6 +50,35 @@ def _expense(project_id, number: str, amount: str, status=None, refunded_by=None
         refundable_status=status,
         refunded_by=refunded_by,
     )
+
+
+def _wages(session, admin_id, an, binh, cuc) -> None:
+    from app.infrastructure.database.models.labor_entry import LaborEntryModel
+    from app.infrastructure.database.models.person import PersonModel
+    from app.infrastructure.database.models.worker import WorkerModel
+
+    minh = PersonModel(name="Minh", normalized_name="minh", created_by_user_id=admin_id)
+    session.add(minh)
+    session.flush()
+    rows = {
+        "minh_an": WorkerModel(project_id=an.id, name="Minh", daily_rate=Decimal("100"), person_id=minh.id),
+        "minh_binh": WorkerModel(project_id=binh.id, name="Minh", daily_rate=Decimal("120.50"), person_id=minh.id),
+        "lan": WorkerModel(project_id=cuc.id, name="Lan", daily_rate=Decimal("80.25")),
+        "minh_cuc": WorkerModel(project_id=cuc.id, name="Minh", daily_rate=Decimal("99.90")),
+    }
+    session.add_all(rows.values())
+    session.flush()
+    days = [
+        ("minh_an", date(2026, 10, 5), "full"),
+        ("minh_an", date(2026, 10, 6), "full"),
+        ("minh_an", date(2026, 11, 3), "full"),
+        ("minh_binh", date(2026, 11, 4), "full"),
+        ("lan", date(2026, 11, 4), "full"),
+        ("minh_cuc", date(2026, 11, 5), "half"),
+    ]
+    for key, day, shift in days:
+        session.add(LaborEntryModel(worker_id=rows[key].id, date=day, shift_type=shift, supplement_hours=0))
+    session.flush()
 
 
 @pytest.fixture(scope="module")
@@ -85,6 +122,7 @@ def overview_app():
                 text("INSERT INTO user_projects (user_id, project_id, assigned_at) VALUES (:uid, :pid, :at)"),
                 {"uid": str(uid), "pid": str(an.id), "at": datetime.now(timezone.utc)},
             )
+        _wages(db.session, admin.id, an, binh, cuc)
         db.session.commit()
         test_app._company_id = str(company_id)
         test_app._ids = {"An": str(an.id), "Binh": str(binh.id), "Cuc": str(cuc.id)}
@@ -231,3 +269,31 @@ def test_w3_1c_sites_without_a_budget_are_the_difference_of_two_whole_counts(ove
     assert n == body["site_count"] == len(body["sites"])
     assert n - b == 1 == sum(1 for s in body["sites"] if s["budget"]["total"] is None)
     assert not any("unbudgeted" in key or "without" in key for key in budget)
+
+
+def _cents(amount: str) -> int:
+    whole, _, frac = amount.partition(".")
+    return int(whole) * 100 + int(frac)
+
+
+def test_the_workers_still_owed_are_served_and_add_up_to_the_total_to_the_cent(overview_app):
+    """TL 02:12Z and 02:16Z: every person still owed, largest first; the web adds nothing up."""
+    body = _get(overview_app, "ov_admin@test.com", overview_app._company_id).get_json()
+    owed = body["totals"]["labor_unpaid"]
+    ids = overview_app._ids
+    assert owed["total"] == "550.70"
+    assert owed["by_month"] == [{"month": "2026-10", "amount": "200.00"}, {"month": "2026-11", "amount": "350.70"}]
+    workers = owed["workers"]
+    assert owed["worker_count"] == len(workers) == 3
+    assert sum(_cents(w["amount"]) for w in workers) == _cents(owed["total"])
+    minh, lan, other = workers
+    assert minh["name"] == "Minh" and minh["site_ids"] == [ids["An"], ids["Binh"]]
+    assert minh["months"] == ["2026-10", "2026-11"] and minh["amount"] == "420.50"
+    assert (lan["name"], lan["site_ids"], lan["months"], lan["amount"]) == ("Lan", [ids["Cuc"]], ["2026-11"], "80.25")
+    # The row "Minh" on Cuc has no person: its own key, never joined to the person by its name.
+    assert (other["name"], other["site_ids"], other["amount"]) == ("Minh", [ids["Cuc"]], "49.95")
+    assert other["key"] != minh["key"] and len({w["key"] for w in workers}) == 3
+    # The sites' own figures hold the same money.
+    site_total = sum(_cents(s["labor_unpaid"]["total"]) for s in body["sites"])
+    assert site_total == _cents(owed["total"])
+    assert set(workers[0]) == {"key", "name", "site_ids", "months", "amount"}

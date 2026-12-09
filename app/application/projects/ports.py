@@ -56,6 +56,10 @@ class ProjectSpent:
     # (worker, month) shortfalls, summed per month instead of over all months, so the
     # values add up to ``labor_unpaid`` exactly (S3-BE-11, the company overview).
     labor_unpaid_by_month: dict[str, Decimal] = field(default_factory=dict)
+    # The same shortfalls kept per worker row: {worker id: {"YYYY-MM": amount still owed}},
+    # only the months still owed, so for every month the workers' amounts add up to
+    # ``labor_unpaid_by_month`` exactly (the company overview's workers still owed).
+    labor_unpaid_by_worker: dict[UUID, dict[str, Decimal]] = field(default_factory=dict)
 
 
 class ProjectSpentReaderPort(ABC):

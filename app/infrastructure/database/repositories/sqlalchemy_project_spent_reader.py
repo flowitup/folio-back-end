@@ -288,11 +288,14 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
             # cancel what another is still owed, a month paid too much must not cancel another
             # month of the same worker, and no shortfall may go negative.
             unpaid_by_month: dict[str, Decimal] = {}
+            unpaid_by_worker: dict[UUID, dict[str, Decimal]] = {}
             for (worker_id, (year, month)), cost in accrued_m.items():
                 shortfall = max(cost - paid_m.get((worker_id, (year, month)), zero), zero)
                 if shortfall > 0:
                     key_month = f"{year:04d}-{month:02d}"
                     unpaid_by_month[key_month] = unpaid_by_month.get(key_month, zero) + shortfall
+                    worker_months = unpaid_by_worker.setdefault(worker_id, {})
+                    worker_months[key_month] = worker_months.get(key_month, zero) + shortfall
             unpaid = sum(unpaid_by_month.values(), zero)
             # Labor costs what was paid out plus what is still owed. Where a worker was
             # paid more than they logged in a month — wages paid without the attendance
@@ -314,5 +317,6 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
                 unassigned=max(unassigned.get(pid, zero), zero),
                 unassigned_by_type={k: v for k, v in unassigned_by_type[pid].items()},
                 labor_unpaid_by_month=dict(sorted(unpaid_by_month.items())),
+                labor_unpaid_by_worker={w: dict(sorted(m.items())) for w, m in unpaid_by_worker.items()},
             )
         return result

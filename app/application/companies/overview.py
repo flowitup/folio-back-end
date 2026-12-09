@@ -6,6 +6,11 @@ as the site routes, never a second copy of a money rule:
 
 - spend, budget and wages still owed: ``ProjectSpentReaderPort.sum_spent_by_projects`` (the
   reader of ``GET /projects``), ``labor_unpaid_by_month`` from the same (worker, month) loop;
+- the workers still owed ("Thợ chờ lương nhiều nhất", Tech Lead 02:12Z and 02:16Z, 2026-12-09):
+  the same (worker, month) shortfalls, kept per worker row (``labor_unpaid_by_worker``) and
+  gathered per person over the sites. A worker row's person is ``workers.person_id``; a row
+  without one stands alone (its own id is its key), never joined to another row by its name.
+  The rows add up to ``totals.labor_unpaid.total`` exactly: the web adds nothing up;
 - the purses (question 1): the grouped forms of ``sum_funds_released_split`` and
   ``sum_spent_split`` behind the invoice-list meta. Company purse = released to the company −
   spent by the company − cash advanced to people; personal purse = released to the personal
@@ -59,6 +64,15 @@ class OverviewSite:
 
 
 @dataclass(frozen=True)
+class OverviewWorker:
+    """One worker row of a site: the key that makes his rows on several sites one person
+    (``persons.id``, or the row's own id when it has no person), and the name to print."""
+
+    key: str
+    name: str
+
+
+@dataclass(frozen=True)
 class PurseSums:
     """The invoice-list meta of one site: released and spent per purse, cash advanced."""
 
@@ -95,6 +109,10 @@ class CompanyOverviewReaderPort(ABC):
     @abstractmethod
     def documents(self, project_ids: List[UUID]) -> Dict[UUID, List[Any]]: ...
 
+    @abstractmethod
+    def workers(self, project_ids: List[UUID]) -> Dict[UUID, Dict[UUID, OverviewWorker]]:
+        """{site id: {worker row id: OverviewWorker}} for every worker row of the sites."""
+
     def reset(self) -> None:
         """Undo a failed read (a database rollback), so the next read can run."""
 
@@ -119,6 +137,17 @@ def _pct(part: Decimal, whole: Decimal) -> Optional[Decimal]:
 
 
 @dataclass
+class _OwedWorker:
+    """One person still owed, over the sites: his debts site by site and month by month."""
+
+    key: str
+    name: str
+    site_ids: List[str] = field(default_factory=list)
+    months: Set[str] = field(default_factory=set)
+    amount: Decimal = ZERO
+
+
+@dataclass
 class _Totals:
     budget_total: Decimal = ZERO
     spent: Decimal = ZERO
@@ -127,6 +156,7 @@ class _Totals:
     personal: Decimal = ZERO
     personal_sites: int = 0
     unpaid_by_month: Dict[str, Decimal] = field(default_factory=dict)
+    owed_workers: Dict[str, _OwedWorker] = field(default_factory=dict)
     overdue_count: int = 0
     overdue_total: Decimal = ZERO
     not_due_count: int = 0
@@ -187,6 +217,7 @@ class GetCompanyOverviewUseCase:
         purses = self._grouped(self._reader.purses, ids, failed)
         refunds = self._grouped(self._reader.refunds, ids, failed)
         documents = self._grouped(self._reader.documents, ids, failed)
+        workers = self._grouped(self._reader.workers, ids, failed)
 
         rows: List[Dict[str, Any]] = []
         totals = _Totals()
@@ -198,6 +229,7 @@ class GetCompanyOverviewUseCase:
                         site, spend[site.id], purses[site.id], refunds[site.id], documents.get(site.id, []), today
                     )
                     self._accumulate(totals, row, documents.get(site.id, []), today)
+                    self._accumulate_workers(totals, site, spend[site.id], workers.get(site.id, {}))
                 except Exception:  # noqa: BLE001
                     logger.exception("company overview: site %s cannot be assembled", site.id)
                     failed.add(site.id)
@@ -301,6 +333,36 @@ class GetCompanyOverviewUseCase:
             t.steps[name] = (t.steps[name][0] + total, t.steps[name][1] + count)
 
     @staticmethod
+    def _accumulate_workers(
+        t: _Totals, site: OverviewSite, spent: ProjectSpent, names: Dict[UUID, OverviewWorker]
+    ) -> None:
+        """Each (worker, month) shortfall of the site goes to its person, never set off.
+
+        A shortfall whose worker row is not among the site's rows raises: the site is then
+        failed and the totals withheld, rather than a row without a name.
+        """
+        for worker_id, months in spent.labor_unpaid_by_worker.items():
+            who = names[worker_id]
+            owed = t.owed_workers.setdefault(who.key, _OwedWorker(key=who.key, name=who.name))
+            for month, amount in months.items():
+                if amount <= 0:
+                    continue
+                owed.amount += amount
+                owed.months.add(month)
+                if str(site.id) not in owed.site_ids:
+                    owed.site_ids.append(str(site.id))
+
+    @staticmethod
+    def _owed_workers(t: _Totals) -> List[Dict[str, Any]]:
+        """Every person still owed, largest first (then by name, then by key)."""
+        rows = [w for w in t.owed_workers.values() if w.amount > 0]
+        rows.sort(key=lambda w: (-w.amount, w.name.casefold(), w.key))
+        return [
+            {"key": w.key, "name": w.name, "site_ids": w.site_ids, "months": sorted(w.months), "amount": w.amount}
+            for w in rows
+        ]
+
+    @staticmethod
     def _totals(t: _Totals, site_count: int) -> Dict[str, Any]:
         def pair(p: Tuple[Decimal, int]) -> Dict[str, Any]:
             return {"total": p[0], "site_count": p[1]}
@@ -309,6 +371,7 @@ class GetCompanyOverviewUseCase:
             return {"count": p[1], "total": p[0]}
 
         unpaid_total = sum(t.unpaid_by_month.values(), ZERO)
+        owed_workers = GetCompanyOverviewUseCase._owed_workers(t)
         return {
             "site_count": site_count,
             "budget": {
@@ -324,6 +387,8 @@ class GetCompanyOverviewUseCase:
             "labor_unpaid": {
                 "total": unpaid_total,
                 "by_month": [{"month": m, "amount": a} for m, a in sorted(t.unpaid_by_month.items())],
+                "worker_count": len(owed_workers),
+                "workers": owed_workers,
             },
             "client_owed": {
                 "overdue": {"count": t.overdue_count, "total": t.overdue_total},

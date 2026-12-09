@@ -2,6 +2,18 @@
 
 Three sites: "A" (budget 1 000), "B" (budget 500), "C" (no budget). The figures are small on
 purpose so every expectation can be added by hand.
+
+Wages still owed, per worker row (the reader's (worker, month) shortfalls):
+
+| Row | Site | Person | Name | 2026-10 | 2026-11 |
+|---|---|---|---|---|---|
+| MA | A | P1 | Minh | 50 | 60 |
+| MB | B | P1 | Minh | | 15 |
+| LA | A | none | Lan | | 40 |
+| LB | B | none | Lan | | 10 |
+
+So by month: A 50 + 100, B 25 (175 in all); by person: Minh 125 on A and B, then the two
+rows "Lan" apart (40, 10): no person, so never joined by the name.
 """
 
 from __future__ import annotations
@@ -16,6 +28,7 @@ from app.application.companies.overview import (
     CompanyOverviewReaderPort,
     GetCompanyOverviewUseCase,
     OverviewSite,
+    OverviewWorker,
     PurseSums,
 )
 from app.application.projects.ports import ProjectSpent
@@ -23,6 +36,8 @@ from app.domain.invoice.refund_channels import RefundLanes
 
 TODAY = date(2026, 12, 8)
 A, B, C = uuid4(), uuid4(), uuid4()
+P1 = uuid4()  # one person with a worker row on A and one on B
+MA, MB, LA, LB = uuid4(), uuid4(), uuid4(), uuid4()
 
 
 @dataclass
@@ -33,8 +48,13 @@ class Doc:
     total_ttc: D
 
 
-def _spent(invoiced, personal="0", unpaid_by_month=None) -> ProjectSpent:
-    by_month = {m: D(v) for m, v in (unpaid_by_month or {}).items()}
+def _spent(invoiced, personal="0", unpaid_by_worker=None) -> ProjectSpent:
+    by_worker = {w: {m: D(v) for m, v in months.items()} for w, months in (unpaid_by_worker or {}).items()}
+    by_month = {}
+    for months in by_worker.values():
+        for m, v in months.items():
+            by_month[m] = by_month.get(m, D("0")) + v
+    by_month = dict(sorted(by_month.items()))
     unpaid = sum(by_month.values(), D("0"))
     return ProjectSpent(
         total=D(invoiced),
@@ -46,6 +66,7 @@ def _spent(invoiced, personal="0", unpaid_by_month=None) -> ProjectSpent:
         labor_unpaid=unpaid,
         personal_by_type={},
         labor_unpaid_by_month=by_month,
+        labor_unpaid_by_worker=by_worker,
     )
 
 
@@ -68,8 +89,8 @@ class FakeReader(CompanyOverviewReaderPort):
     def spend(self, ids):
         self._check(ids)
         data = {
-            A: _spent("600", "40", {"2026-11": "100", "2026-10": "50"}),
-            B: _spent("550", "0", {"2026-11": "25"}),
+            A: _spent("600", "40", {MA: {"2026-10": "50", "2026-11": "60"}, LA: {"2026-11": "40"}}),
+            B: _spent("550", "0", {MB: {"2026-11": "15"}, LB: {"2026-11": "10"}}),
             C: _spent("200", "10"),
         }
         return {i: data[i] for i in ids}
@@ -109,6 +130,14 @@ class FakeReader(CompanyOverviewReaderPort):
                 Doc("facture", "cancelled", None, D("8")),
             ],
             C: [],
+        }
+        return {i: data[i] for i in ids}
+
+    def workers(self, ids):
+        data = {
+            A: {MA: OverviewWorker(str(P1), "Minh"), LA: OverviewWorker(str(LA), "Lan")},
+            B: {MB: OverviewWorker(str(P1), "Minh"), LB: OverviewWorker(str(LB), "Lan")},
+            C: {},
         }
         return {i: data[i] for i in ids}
 
@@ -225,3 +254,83 @@ def test_purse_sums_use_the_domain_rule():
     s = PurseSums(D("10"), D("5"), D("2"), D("3"), D("7"))
     assert s.company_balance == company_purse_balance(D("10"), D("3"), D("2")) == D("5")
     assert s.personal_balance == personal_purse_balance(D("5"), D("7")) == D("-2")
+
+
+def test_workers_still_owed_add_up_to_the_total_to_the_cent():
+    owed = _run().totals["labor_unpaid"]
+    assert owed["total"] == D("175")
+    assert sum((w["amount"] for w in owed["workers"]), D("0")) == owed["total"]
+    assert owed["worker_count"] == len(owed["workers"]) == 3
+
+
+def test_one_person_over_two_sites_is_one_row_largest_first():
+    workers = _run().totals["labor_unpaid"]["workers"]
+    assert workers[0] == {
+        "key": str(P1),
+        "name": "Minh",
+        "site_ids": [str(A), str(B)],  # the order of sites[]
+        "months": ["2026-10", "2026-11"],  # oldest first
+        "amount": D("125"),  # 50 + 60 on A, 15 on B: site by site, month by month
+    }
+    assert [w["amount"] for w in workers] == [D("125"), D("40"), D("10")]
+
+
+def test_rows_without_a_person_are_never_joined_by_name():
+    workers = _run().totals["labor_unpaid"]["workers"]
+    lan = [w for w in workers if w["name"] == "Lan"]
+    assert [(w["key"], w["site_ids"], w["amount"]) for w in lan] == [
+        (str(LA), [str(A)], D("40")),
+        (str(LB), [str(B)], D("10")),
+    ]
+
+
+def test_a_site_paid_in_full_leaves_the_person_row():
+    class Reader(FakeReader):
+        def spend(self, ids):
+            data = super().spend(ids)
+            if B in data:  # the reader keeps only the months still owed: B is paid in full
+                data[B] = _spent("550", "0")
+            return data
+
+    owed = _run(Reader()).totals["labor_unpaid"]
+    assert [(w["name"], w["site_ids"], w["amount"]) for w in owed["workers"]] == [
+        ("Minh", [str(A)], D("110")),
+        ("Lan", [str(A)], D("40")),
+    ]
+    assert owed["worker_count"] == 2 and owed["total"] == D("150")
+
+
+def test_equal_amounts_by_name_then_key():
+    class Reader(FakeReader):
+        def spend(self, ids):
+            data = super().spend(ids)
+            if A in data:
+                data[A] = _spent("600", "40", {MA: {"2026-11": "40"}, LA: {"2026-11": "40"}})
+            if B in data:
+                data[B] = _spent("550", "0")
+            return data
+
+    workers = _run(Reader()).totals["labor_unpaid"]["workers"]
+    assert [w["name"] for w in workers] == ["Lan", "Minh"]
+
+
+def test_a_shortfall_without_its_worker_row_fails_the_site_never_a_nameless_row():
+    class Reader(FakeReader):
+        def workers(self, ids):
+            data = super().workers(ids)
+            if B in data:
+                data[B] = {}
+            return data
+
+    ov = _run(Reader())
+    assert ov.failed_sites == [{"id": str(B), "name": "b site"}]
+    assert ov.totals is None  # the list goes with the totals
+
+
+def test_no_wages_owed_no_workers():
+    class Reader(FakeReader):
+        def spend(self, ids):
+            return {i: _spent("1") for i in ids}
+
+    owed = _run(Reader()).totals["labor_unpaid"]
+    assert owed == {"total": D("0"), "by_month": [], "worker_count": 0, "workers": []}

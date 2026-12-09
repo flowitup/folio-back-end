@@ -17,6 +17,10 @@ figure (never zero); it is listed in ``failed_sites`` and ``totals`` is then ``n
 every site fails, the answer is a 503, never a page of failed rows.
 The two purses are reported above and below zero, never as a net; the two refund lanes are
 never added.
+``totals.labor_unpaid.workers`` lists every person still owed (largest first) with the ids of
+his sites, his months still owed and his amount; ``worker_count`` counts them. The amounts are
+the site rows' own (worker, month) shortfalls, never set off, so they add up to
+``totals.labor_unpaid.total`` to the cent. Withheld with the totals while a site is failed.
 """
 
 from __future__ import annotations
@@ -68,6 +72,38 @@ class OverviewMonthAmount(BaseModel):
 class OverviewLaborUnpaid(BaseModel):
     total: str
     by_month: List[OverviewMonthAmount]
+
+
+class OverviewOwedWorker(BaseModel):
+    """One person still owed over the company's sites ("Thợ chờ lương nhiều nhất")."""
+
+    key: str = Field(
+        ...,
+        description=(
+            "What makes his worker rows on several sites one person: the person's id "
+            "(workers.person_id), or the worker row's own id when the row has no person "
+            "(such a row is never joined to another by its name)."
+        ),
+    )
+    name: str
+    site_ids: List[str] = Field(
+        ..., description="The sites where he is still owed, in the order of sites[] (their names are in sites[])."
+    )
+    months: List[str] = Field(..., description='The months still owed, "YYYY-MM", oldest first.')
+    amount: str = Field(
+        ...,
+        description=(
+            "What he is still owed: his shortfalls site by site and month by month, never set off "
+            "(as labor_unpaid). The amounts of all the rows add up to labor_unpaid.total."
+        ),
+    )
+
+
+class OverviewTotalsLaborUnpaid(OverviewLaborUnpaid):
+    worker_count: int = Field(..., description="The number of persons still owed (the length of workers).")
+    workers: List[OverviewOwedWorker] = Field(
+        ..., description="Every person still owed, largest amount first, then by name; not a top N."
+    )
 
 
 class OverviewSiteBudget(BaseModel):
@@ -164,7 +200,7 @@ class OverviewTotalsResponse(BaseModel):
     site_count: int
     budget: OverviewTotalsBudget
     personal_spent: OverviewTotalSites
-    labor_unpaid: OverviewLaborUnpaid
+    labor_unpaid: OverviewTotalsLaborUnpaid
     client_owed: OverviewTotalsClientOwed
     refunds: OverviewTotalsRefunds
     fund_balances: OverviewFundBalances
