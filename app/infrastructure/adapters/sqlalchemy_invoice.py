@@ -2,7 +2,7 @@
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import List, Optional
+from typing import Any, List, Optional
 from uuid import UUID
 
 from sqlalchemy import and_, case, func, or_
@@ -77,6 +77,15 @@ def _jsonb_to_items(raw: list) -> List[InvoiceItem]:
 # breakdown computes invoice worth identically. Aliased to keep the private name
 # used throughout this adapter.
 _items_total = items_total
+
+
+def _in_personal_bucket(m: Any, personal_paid_ids: set) -> bool:
+    """Whether an invoice row counts in the personal purse's spend: paid with a method flagged
+    ``is_personal_payment`` and not reimbursed by the company (a bank-only refund still
+    counts). One predicate for the sum and for the list of its rows."""
+    if m.payment_method_id is None or m.payment_method_id not in personal_paid_ids:
+        return False
+    return not is_company_reimbursed(refundable_status=m.refundable_status, refunded_by=m.refunded_by)
 
 
 def _company_by_project(session: Session, project_ids: List[UUID]) -> dict:
@@ -668,12 +677,53 @@ class SQLAlchemyInvoiceRepository(IInvoiceRepository):
 
             # Personal bucket: same predicate as sum_personal_spent (personal-flagged
             # method, excluding company-reimbursed rows; bank-only refunds still count).
-            if m.payment_method_id is not None and m.payment_method_id in personal_paid_ids:
-                if not is_company_reimbursed(refundable_status=m.refundable_status, refunded_by=m.refunded_by):
-                    bucket[1] += _items_total(m.items)
+            if _in_personal_bucket(m, personal_paid_ids):
+                bucket[1] += _items_total(m.items)
 
         # Never report a negative spent total; refunds can exceed spend per bucket.
         return {pid: (max(b[0], zero), max(b[1], zero)) for pid, b in sums.items()}
+
+    def personal_spend_rows_by_projects(self, project_ids: List[UUID]) -> dict[UUID, list[dict]]:
+        """The rows behind the personal bucket of ``sum_spent_split_by_projects``, per project.
+
+        Read only, for the company page's list "Chi bằng tiền cá nhân": the same scan and the
+        same predicate (``_in_personal_bucket``), so the amounts of a project's rows add up to
+        its personal total before the floor at 0. A credit note paid out through a personal
+        method is a row with a negative amount. Projects without such a row are absent.
+        """
+        if not project_ids:
+            return {}
+        company_by_project = _company_by_project(self._session, project_ids)
+        company_ids = {cid for cid in company_by_project.values() if cid is not None}
+        personal_by_company = load_personal_method_ids(self._session, company_ids)
+        rows = (
+            self._session.query(InvoiceModel)
+            .filter(
+                InvoiceModel.project_id.in_(project_ids),
+                InvoiceModel.type != InvoiceType.RELEASED_FUNDS.value,
+            )
+            .all()
+        )
+        out: dict[UUID, list[dict]] = {}
+        for m in rows:
+            company_id = company_by_project.get(m.project_id)
+            personal_paid_ids = personal_by_company.get(company_id, set()) if company_id is not None else set()
+            if not _in_personal_bucket(m, personal_paid_ids):
+                continue
+            out.setdefault(m.project_id, []).append(
+                {
+                    "id": m.id,
+                    "invoice_number": m.invoice_number,
+                    "type": m.type,
+                    "issue_date": m.issue_date,
+                    "recipient_name": m.recipient_name,
+                    "payment_method_label": m.payment_method_label,
+                    "refundable_status": m.refundable_status,
+                    "refunded_by": m.refunded_by,
+                    "amount": _items_total(m.items),
+                }
+            )
+        return out
 
     def sum_spent_by_purse_and_type(self, project_id: UUID) -> dict[str, dict]:
         """Spend of one project by purse and by kind, in one scan (S3-BE-11).

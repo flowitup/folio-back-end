@@ -12,6 +12,8 @@ the company page and the site pages read one rule:
   billing repository does (TTC totals from the domain document);
 - ``workers``   → every worker row of the sites with its person (``workers.person_id`` →
   ``persons``), one query; the name is the person's, else the row's;
+- ``personal_expenses`` → ``SQLAlchemyInvoiceRepository.personal_spend_rows_by_projects``
+  (the rows of ``sum_spent_split``'s personal bucket), for the list "Chi bằng tiền cá nhân";
 - ``company_persons`` → the persons of the company (``company_persons`` → ``persons``), for
   the rows without a person (PO W7-2 (c)).
 """
@@ -26,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.application.companies.overview import CompanyOverviewReaderPort, OverviewSite, OverviewWorker, PurseSums
+from app.application.companies.personal_expenses import CompanyPersonalExpensesReaderPort
 from app.application.projects.ports import ProjectSpent
 from app.domain.invoice.refund_channels import RefundLanes
 from app.infrastructure.adapters.sqlalchemy_invoice import SQLAlchemyInvoiceRepository
@@ -38,7 +41,7 @@ from app.infrastructure.database.repositories.sqlalchemy_project_spent_reader im
 from app.infrastructure.database.serializers.billing_serializers import deserialize_orm_to_doc
 
 
-class SqlAlchemyCompanyOverviewReader(CompanyOverviewReaderPort):
+class SqlAlchemyCompanyOverviewReader(CompanyOverviewReaderPort, CompanyPersonalExpensesReaderPort):
     def __init__(self, session: Session) -> None:
         self._session = session
         self._spent = SqlAlchemyProjectSpentReader(session)
@@ -54,6 +57,10 @@ class SqlAlchemyCompanyOverviewReader(CompanyOverviewReaderPort):
             OverviewSite(id=r.id, name=r.name, budget=Decimal(str(r.budget)) if r.budget is not None else None)
             for r in rows
         ]
+
+    def personal_expenses(self, project_ids: List[UUID]) -> Dict[UUID, List[Dict[str, Any]]]:
+        """The rows of each site's personal purse spend (``CompanyPersonalExpensesReaderPort``)."""
+        return self._invoices.personal_spend_rows_by_projects(project_ids)
 
     def spend(self, project_ids: List[UUID]) -> Dict[UUID, ProjectSpent]:
         return self._spent.sum_spent_by_projects(project_ids)
