@@ -11,14 +11,15 @@ the company page and the site pages read one rule:
 - ``documents`` → the billing documents of the sites, one query, deserialized as the
   billing repository does (TTC totals from the domain document);
 - ``workers``   → every worker row of the sites with its person (``workers.person_id`` →
-  ``persons``), one query: the key is the person's id, or the row's own id when the row has
-  no person (never a join by name); the name is the person's, else the row's.
+  ``persons``), one query; the name is the person's, else the row's;
+- ``company_persons`` → the persons of the company (``company_persons`` → ``persons``), for
+  the rows without a person (PO W7-2 (c)).
 """
 
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 from uuid import UUID
 
 from sqlalchemy import select
@@ -29,6 +30,7 @@ from app.application.projects.ports import ProjectSpent
 from app.domain.invoice.refund_channels import RefundLanes
 from app.infrastructure.adapters.sqlalchemy_invoice import SQLAlchemyInvoiceRepository
 from app.infrastructure.database.models.billing_document import BillingDocumentModel
+from app.infrastructure.database.models.company_person import CompanyPersonModel
 from app.infrastructure.database.models.person import PersonModel
 from app.infrastructure.database.models.project import ProjectModel
 from app.infrastructure.database.models.worker import WorkerModel
@@ -103,11 +105,21 @@ class SqlAlchemyCompanyOverviewReader(CompanyOverviewReaderPort):
         )
         for r in rows:
             if r.person_id is not None:
-                who = OverviewWorker(key=str(r.person_id), name=r.person_name or r.name)
+                who = OverviewWorker(row_id=str(r.id), person_id=str(r.person_id), name=r.person_name or r.name)
             else:
-                who = OverviewWorker(key=str(r.id), name=r.name)
+                who = OverviewWorker(row_id=str(r.id), person_id=None, name=r.name)
             out.setdefault(r.project_id, {})[r.id] = who
         return out
+
+    def company_persons(self, company_id: UUID) -> List[Tuple[str, str]]:
+        rows = (
+            self._session.query(PersonModel.id, PersonModel.name)
+            .join(CompanyPersonModel, CompanyPersonModel.person_id == PersonModel.id)
+            .filter(CompanyPersonModel.company_id == company_id)
+            .distinct()
+            .all()
+        )
+        return [(str(r.id), r.name) for r in rows]
 
     def reset(self) -> None:
         self._session.rollback()

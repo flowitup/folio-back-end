@@ -8,9 +8,14 @@ as the site routes, never a second copy of a money rule:
   reader of ``GET /projects``), ``labor_unpaid_by_month`` from the same (worker, month) loop;
 - the workers still owed ("Thợ chờ lương nhiều nhất", Tech Lead 02:12Z and 02:16Z, 2026-12-09):
   the same (worker, month) shortfalls, kept per worker row (``labor_unpaid_by_worker``) and
-  gathered per person over the sites. A worker row's person is ``workers.person_id``; a row
-  without one stands alone (its own id is its key), never joined to another row by its name.
-  The rows add up to ``totals.labor_unpaid.total`` exactly: the web adds nothing up;
+  gathered per person over the sites. One person (PO W7-2): (a) the rows of one person
+  (``workers.person_id``); (b) rows without a person, joined by name inside the company with
+  the web's ``personKey`` (NFC, trimmed, inner spaces made one, lower case); (c) a row without
+  a person whose name is the name of exactly one person of the company (``company_persons``)
+  joins that person; with two or more persons of that name it stands alone. Two rows of two
+  different persons are never joined. Keys never meet: a person's id, ``"name:"`` + the
+  name key, ``"row:"`` + the row's id. The rows add up to ``totals.labor_unpaid.total``
+  exactly: the web adds nothing up;
 - the purses (question 1): the grouped forms of ``sum_funds_released_split`` and
   ``sum_spent_split`` behind the invoice-list meta. Company purse = released to the company −
   spent by the company − cash advanced to people; personal purse = released to the personal
@@ -33,6 +38,8 @@ totals are withheld (``None``) until every site is computed (``po.md`` §17.2 ru
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import date
@@ -65,11 +72,26 @@ class OverviewSite:
 
 @dataclass(frozen=True)
 class OverviewWorker:
-    """One worker row of a site: the key that makes his rows on several sites one person
-    (``persons.id``, or the row's own id when it has no person), and the name to print."""
+    """One worker row of a site, as stored: its id, its person (``workers.person_id``) if any,
+    and the name to print (the person's name, else the row's)."""
 
-    key: str
+    row_id: str
+    person_id: Optional[str]
     name: str
+
+
+# ECMAScript's WhiteSpace and LineTerminator: what the web's ``trim()`` and ``/\s/`` match
+# (Python's own ``strip()`` and ``\s`` also take U+001C–U+001F and U+0085, and miss U+FEFF).
+_JS_SPACE = "[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
+_JS_TRIM = re.compile(f"^{_JS_SPACE}+|{_JS_SPACE}+$")
+_JS_SPACES = re.compile(f"{_JS_SPACE}+")
+
+
+def person_key(name: str) -> str:
+    r"""The web's ``personKey`` (``src/lib/projects/company-labor.ts``) to the letter:
+    ``name.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase()``. Not
+    ``Person.normalize`` (trimmed and lower case only, no NFC, inner spaces kept)."""
+    return _JS_SPACES.sub(" ", _JS_TRIM.sub("", unicodedata.normalize("NFC", name))).lower()
 
 
 @dataclass(frozen=True)
@@ -112,6 +134,10 @@ class CompanyOverviewReaderPort(ABC):
     @abstractmethod
     def workers(self, project_ids: List[UUID]) -> Dict[UUID, Dict[UUID, OverviewWorker]]:
         """{site id: {worker row id: OverviewWorker}} for every worker row of the sites."""
+
+    @abstractmethod
+    def company_persons(self, company_id: UUID) -> List[Tuple[str, str]]:
+        """(person id, name) of every person of the company (``company_persons``)."""
 
     def reset(self) -> None:
         """Undo a failed read (a database rollback), so the next read can run."""
@@ -218,6 +244,9 @@ class GetCompanyOverviewUseCase:
         refunds = self._grouped(self._reader.refunds, ids, failed)
         documents = self._grouped(self._reader.documents, ids, failed)
         workers = self._grouped(self._reader.workers, ids, failed)
+        persons_by_key: Dict[str, List[Tuple[str, str]]] = {}
+        for person_id, person_name in self._reader.company_persons(company_id):
+            persons_by_key.setdefault(person_key(person_name), []).append((person_id, person_name))
 
         rows: List[Dict[str, Any]] = []
         totals = _Totals()
@@ -229,7 +258,7 @@ class GetCompanyOverviewUseCase:
                         site, spend[site.id], purses[site.id], refunds[site.id], documents.get(site.id, []), today
                     )
                     self._accumulate(totals, row, documents.get(site.id, []), today)
-                    self._accumulate_workers(totals, site, spend[site.id], workers.get(site.id, {}))
+                    self._accumulate_workers(totals, site, spend[site.id], workers.get(site.id, {}), persons_by_key)
                 except Exception:  # noqa: BLE001
                     logger.exception("company overview: site %s cannot be assembled", site.id)
                     failed.add(site.id)
@@ -333,8 +362,25 @@ class GetCompanyOverviewUseCase:
             t.steps[name] = (t.steps[name][0] + total, t.steps[name][1] + count)
 
     @staticmethod
+    def _person_of(who: OverviewWorker, persons_by_key: Dict[str, List[Tuple[str, str]]]) -> Tuple[str, str]:
+        """The key and the name of the person a worker row belongs to (PO W7-2 (a), (b), (c))."""
+        if who.person_id is not None:
+            return who.person_id, who.name  # (a)
+        name_key = person_key(who.name)
+        same_name = persons_by_key.get(name_key, [])
+        if len(same_name) == 1:
+            return same_name[0]  # (c) the one person of the company with that name
+        if same_name:
+            return "row:" + who.row_id, who.name.strip()  # two or more persons of that name: alone
+        return "name:" + name_key, who.name.strip()  # (b) with the other rows of that name
+
+    @staticmethod
     def _accumulate_workers(
-        t: _Totals, site: OverviewSite, spent: ProjectSpent, names: Dict[UUID, OverviewWorker]
+        t: _Totals,
+        site: OverviewSite,
+        spent: ProjectSpent,
+        names: Dict[UUID, OverviewWorker],
+        persons_by_key: Dict[str, List[Tuple[str, str]]],
     ) -> None:
         """Each (worker, month) shortfall of the site goes to its person, never set off.
 
@@ -342,8 +388,8 @@ class GetCompanyOverviewUseCase:
         failed and the totals withheld, rather than a row without a name.
         """
         for worker_id, months in spent.labor_unpaid_by_worker.items():
-            who = names[worker_id]
-            owed = t.owed_workers.setdefault(who.key, _OwedWorker(key=who.key, name=who.name))
+            key, name = GetCompanyOverviewUseCase._person_of(names[worker_id], persons_by_key)
+            owed = t.owed_workers.setdefault(key, _OwedWorker(key=key, name=name))
             for month, amount in months.items():
                 if amount <= 0:
                     continue

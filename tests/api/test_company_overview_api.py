@@ -11,13 +11,14 @@ The company below has three sites:
 Expected totals: budget 1 500, spent 750, spent on budgeted 550, remaining 950; the company
 still owes 350 + 120 (2 expenses, 1 site); the bank still owes 350 (1 expense, 1 site).
 
-Wages still owed (days logged, nothing paid, so "spent" does not move): one person "Minh" has a
-worker row on "An" (2 days of 10/2026 and 1 of 11/2026 at 100) and one on "Binh" (1 day of
-11/2026 at 120.50); "Lan" works on "Cuc" with no person (1 day of 11/2026 at 80.25), and
-another row named "Minh" on "Cuc" has no person either (1 half day of 11/2026 at 99.90 =
-49.95): it is not joined to the person by its name.
-Expected: Minh 420.50 on An and Binh (10/2026 + 11/2026), then Lan 80.25, then the other Minh
-49.95; 420.50 + 80.25 + 49.95 = 550.70 in all (10/2026 200.00, 11/2026 350.70).
+Wages still owed (days logged, nothing paid, so "spent" does not move): one person "Minh" of the
+company has a worker row on "An" (2 days of 10/2026 and 1 of 11/2026 at 100) and one on "Binh"
+(1 day of 11/2026 at 120.50); a row named "Minh" on "Cuc" has no person (1 half day of 11/2026
+at 99.90 = 49.95): its name is the name of exactly one person of the company, so it joins him
+(PO W7-2 (c)). "Lan" works on "Cuc" with no person (1 day of 11/2026 at 80.25); the only person
+named Lan belongs to another company, so the row keeps its name key (PO W7-2 (b)).
+Expected: Minh 470.45 on An, Binh and Cuc (10/2026 + 11/2026), then Lan 80.25;
+470.45 + 80.25 = 550.70 in all (10/2026 200.00, 11/2026 350.70).
 Rights: company admin 200; manager, member and the admin of another company 403; an
 unknown company 404.
 """
@@ -52,7 +53,8 @@ def _expense(project_id, number: str, amount: str, status=None, refunded_by=None
     )
 
 
-def _wages(session, admin_id, an, binh, cuc) -> None:
+def _wages(session, admin_id, an, binh, cuc) -> str:
+    from app.infrastructure.database.models.company_person import CompanyPersonModel
     from app.infrastructure.database.models.labor_entry import LaborEntryModel
     from app.infrastructure.database.models.person import PersonModel
     from app.infrastructure.database.models.worker import WorkerModel
@@ -60,6 +62,7 @@ def _wages(session, admin_id, an, binh, cuc) -> None:
     minh = PersonModel(name="Minh", normalized_name="minh", created_by_user_id=admin_id)
     session.add(minh)
     session.flush()
+    session.add(CompanyPersonModel(company_id=an.company_id, person_id=minh.id, is_active=True))
     rows = {
         "minh_an": WorkerModel(project_id=an.id, name="Minh", daily_rate=Decimal("100"), person_id=minh.id),
         "minh_binh": WorkerModel(project_id=binh.id, name="Minh", daily_rate=Decimal("120.50"), person_id=minh.id),
@@ -79,12 +82,15 @@ def _wages(session, admin_id, an, binh, cuc) -> None:
     for key, day, shift in days:
         session.add(LaborEntryModel(worker_id=rows[key].id, date=day, shift_type=shift, supplement_hours=0))
     session.flush()
+    return str(minh.id)
 
 
 @pytest.fixture(scope="module")
 def overview_app():
     from app import create_app, db
     from app.infrastructure.database.models.company import CompanyModel
+    from app.infrastructure.database.models.company_person import CompanyPersonModel
+    from app.infrastructure.database.models.person import PersonModel
     from app.infrastructure.database.models.user_company_access import UserCompanyAccessModel
     from config import TestingConfig
 
@@ -122,7 +128,7 @@ def overview_app():
                 text("INSERT INTO user_projects (user_id, project_id, assigned_at) VALUES (:uid, :pid, :at)"),
                 {"uid": str(uid), "pid": str(an.id), "at": datetime.now(timezone.utc)},
             )
-        _wages(db.session, admin.id, an, binh, cuc)
+        test_app._minh_id = _wages(db.session, admin.id, an, binh, cuc)
         db.session.commit()
         test_app._company_id = str(company_id)
         test_app._ids = {"An": str(an.id), "Binh": str(binh.id), "Cuc": str(cuc.id)}
@@ -143,6 +149,11 @@ def overview_app():
                 user_id=other_id, company_id=second.id, role="admin", is_primary=True, attached_at=now
             )
         )
+        # A person named Lan, of the other company only: the row "Lan" on Cuc must not join her.
+        lan = PersonModel(name="Lan", normalized_name="lan", created_by_user_id=other_id)
+        db.session.add(lan)
+        db.session.flush()
+        db.session.add(CompanyPersonModel(company_id=second.id, person_id=lan.id, is_active=True))
         db.session.commit()
 
     yield test_app
@@ -277,22 +288,24 @@ def _cents(amount: str) -> int:
 
 
 def test_the_workers_still_owed_are_served_and_add_up_to_the_total_to_the_cent(overview_app):
-    """TL 02:12Z and 02:16Z: every person still owed, largest first; the web adds nothing up."""
+    """TL 02:12Z and 02:16Z: every person still owed, largest first; the web adds nothing up.
+    PO W7-2: a row without a person joins the only person of the company with its name."""
     body = _get(overview_app, "ov_admin@test.com", overview_app._company_id).get_json()
     owed = body["totals"]["labor_unpaid"]
     ids = overview_app._ids
     assert owed["total"] == "550.70"
     assert owed["by_month"] == [{"month": "2026-10", "amount": "200.00"}, {"month": "2026-11", "amount": "350.70"}]
     workers = owed["workers"]
-    assert owed["worker_count"] == len(workers) == 3
+    assert owed["worker_count"] == len(workers) == 2
     assert sum(_cents(w["amount"]) for w in workers) == _cents(owed["total"])
-    minh, lan, other = workers
-    assert minh["name"] == "Minh" and minh["site_ids"] == [ids["An"], ids["Binh"]]
-    assert minh["months"] == ["2026-10", "2026-11"] and minh["amount"] == "420.50"
-    assert (lan["name"], lan["site_ids"], lan["months"], lan["amount"]) == ("Lan", [ids["Cuc"]], ["2026-11"], "80.25")
-    # The row "Minh" on Cuc has no person: its own key, never joined to the person by its name.
-    assert (other["name"], other["site_ids"], other["amount"]) == ("Minh", [ids["Cuc"]], "49.95")
-    assert other["key"] != minh["key"] and len({w["key"] for w in workers}) == 3
+    minh, lan = workers
+    # The row "Minh" on Cuc has no person; its name is that of one person of the company: (c).
+    assert (minh["key"], minh["name"]) == (overview_app._minh_id, "Minh")
+    assert minh["site_ids"] == [ids["An"], ids["Binh"], ids["Cuc"]]
+    assert minh["months"] == ["2026-10", "2026-11"] and minh["amount"] == "470.45"
+    # The only person named Lan is another company's: the row keeps its name key, (b).
+    assert (lan["key"], lan["name"], lan["site_ids"]) == ("name:lan", "Lan", [ids["Cuc"]])
+    assert (lan["months"], lan["amount"]) == (["2026-11"], "80.25")
     # The sites' own figures hold the same money.
     site_total = sum(_cents(s["labor_unpaid"]["total"]) for s in body["sites"])
     assert site_total == _cents(owed["total"])

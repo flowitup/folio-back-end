@@ -12,8 +12,9 @@ Wages still owed, per worker row (the reader's (worker, month) shortfalls):
 | LA | A | none | Lan | | 40 |
 | LB | B | none | Lan | | 10 |
 
-So by month: A 50 + 100, B 25 (175 in all); by person: Minh 125 on A and B, then the two
-rows "Lan" apart (40, 10): no person, so never joined by the name.
+So by month: A 50 + 100, B 25 (175 in all); by person (PO W7-2): Minh 125 on A and B (one
+person), then Lan 50 on A and B (two rows without a person, joined by the name because no
+person of the company is called Lan).
 """
 
 from __future__ import annotations
@@ -24,12 +25,15 @@ from decimal import Decimal as D
 from typing import Optional
 from uuid import UUID, uuid4
 
+import pytest
+
 from app.application.companies.overview import (
     CompanyOverviewReaderPort,
     GetCompanyOverviewUseCase,
     OverviewSite,
     OverviewWorker,
     PurseSums,
+    person_key,
 )
 from app.application.projects.ports import ProjectSpent
 from app.domain.invoice.refund_channels import RefundLanes
@@ -135,11 +139,14 @@ class FakeReader(CompanyOverviewReaderPort):
 
     def workers(self, ids):
         data = {
-            A: {MA: OverviewWorker(str(P1), "Minh"), LA: OverviewWorker(str(LA), "Lan")},
-            B: {MB: OverviewWorker(str(P1), "Minh"), LB: OverviewWorker(str(LB), "Lan")},
+            A: {MA: OverviewWorker(str(MA), str(P1), "Minh"), LA: OverviewWorker(str(LA), None, "Lan")},
+            B: {MB: OverviewWorker(str(MB), str(P1), "Minh"), LB: OverviewWorker(str(LB), None, " lan ")},
             C: {},
         }
         return {i: data[i] for i in ids}
+
+    def company_persons(self, company_id):
+        return [(str(P1), "Minh")]
 
     def reset(self):
         self.resets += 1
@@ -260,7 +267,7 @@ def test_workers_still_owed_add_up_to_the_total_to_the_cent():
     owed = _run().totals["labor_unpaid"]
     assert owed["total"] == D("175")
     assert sum((w["amount"] for w in owed["workers"]), D("0")) == owed["total"]
-    assert owed["worker_count"] == len(owed["workers"]) == 3
+    assert owed["worker_count"] == len(owed["workers"]) == 2
 
 
 def test_one_person_over_two_sites_is_one_row_largest_first():
@@ -272,15 +279,76 @@ def test_one_person_over_two_sites_is_one_row_largest_first():
         "months": ["2026-10", "2026-11"],  # oldest first
         "amount": D("125"),  # 50 + 60 on A, 15 on B: site by site, month by month
     }
-    assert [w["amount"] for w in workers] == [D("125"), D("40"), D("10")]
+    assert [w["amount"] for w in workers] == [D("125"), D("50")]
 
 
-def test_rows_without_a_person_are_never_joined_by_name():
-    workers = _run().totals["labor_unpaid"]["workers"]
-    lan = [w for w in workers if w["name"] == "Lan"]
-    assert [(w["key"], w["site_ids"], w["amount"]) for w in lan] == [
-        (str(LA), [str(A)], D("40")),
-        (str(LB), [str(B)], D("10")),
+def test_b_rows_without_a_person_are_one_row_by_name():
+    """PO W7-2 (b): "Lan" and " lan " have no person and no person of the company is called Lan."""
+    lan = _run().totals["labor_unpaid"]["workers"][1]
+    assert lan == {
+        "key": "name:lan",
+        "name": "Lan",  # the first row's name, trimmed (sites in the order of sites[])
+        "site_ids": [str(A), str(B)],
+        "months": ["2026-11"],
+        "amount": D("50"),
+    }
+
+
+def test_c_a_row_without_a_person_joins_the_one_person_of_that_name():
+    """PO W7-2 (c): the row " MINH  " on C has no person; Minh is the only person so named."""
+    W = uuid4()
+
+    class Reader(FakeReader):
+        def spend(self, ids):
+            data = super().spend(ids)
+            if C in data:
+                data[C] = _spent("200", "10", {W: {"2026-12": "7.5"}})
+            return data
+
+        def workers(self, ids):
+            data = super().workers(ids)
+            if C in data:
+                data[C] = {W: OverviewWorker(str(W), None, " MINH  ")}
+            return data
+
+    owed = _run(Reader()).totals["labor_unpaid"]
+    minh = owed["workers"][0]
+    assert (minh["key"], minh["name"]) == (str(P1), "Minh")
+    assert minh["site_ids"] == [str(A), str(B), str(C)]
+    assert minh["months"] == ["2026-10", "2026-11", "2026-12"] and minh["amount"] == D("132.5")
+    assert owed["worker_count"] == 2 and sum(w["amount"] for w in owed["workers"]) == owed["total"]
+
+
+def test_c_two_persons_of_that_name_the_row_stands_alone():
+    P2 = uuid4()
+
+    class Reader(FakeReader):
+        def company_persons(self, company_id):
+            return [(str(P1), "Minh"), (str(P2), "Lan"), (str(uuid4()), "LAN")]
+
+    workers = _run(Reader()).totals["labor_unpaid"]["workers"]
+    assert [(w["key"], w["site_ids"], w["amount"]) for w in workers] == [
+        (str(P1), [str(A), str(B)], D("125")),
+        ("row:" + str(LA), [str(A)], D("40")),
+        ("row:" + str(LB), [str(B)], D("10")),
+    ]
+
+
+def test_two_different_persons_are_never_joined_by_name():
+    P2 = uuid4()
+
+    class Reader(FakeReader):
+        def workers(self, ids):
+            data = super().workers(ids)
+            if B in data:
+                data[B] = {MB: OverviewWorker(str(MB), str(P2), "Minh"), LB: OverviewWorker(str(LB), None, "Lan")}
+            return data
+
+    workers = _run(Reader()).totals["labor_unpaid"]["workers"]
+    minh = [w for w in workers if w["name"] == "Minh"]
+    assert [(w["key"], w["site_ids"], w["amount"]) for w in minh] == [
+        (str(P1), [str(A)], D("110")),
+        (str(P2), [str(B)], D("15")),
     ]
 
 
@@ -334,3 +402,18 @@ def test_no_wages_owed_no_workers():
 
     owed = _run(Reader()).totals["labor_unpaid"]
     assert owed == {"total": D("0"), "by_month": [], "worker_count": 0, "workers": []}
+
+
+@pytest.mark.parametrize(
+    "name, key",
+    [
+        ("  Nguyễn   Văn\tAn ", "nguyễn văn an"),
+        ("Nguye\u0302\u0303n", "nguyễn"),  # decomposed letters: NFC first
+        ("\ufeffLan\u00a0\u3000Thị\u2028", "lan thị"),  # the web trims U+FEFF, U+00A0, U+3000, U+2028
+        ("Lan\x85", "lan\x85"),  # U+0085 is no space to the web (Python's strip() would take it)
+        ("Lan\x1fB", "lan\x1fb"),
+        ("ĐỨC", "đức"),
+    ],
+)
+def test_person_key_is_the_web_person_key(name, key):
+    assert person_key(name) == key

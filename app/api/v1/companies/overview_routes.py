@@ -80,9 +80,12 @@ class OverviewOwedWorker(BaseModel):
     key: str = Field(
         ...,
         description=(
-            "What makes his worker rows on several sites one person: the person's id "
-            "(workers.person_id), or the worker row's own id when the row has no person "
-            "(such a row is never joined to another by its name)."
+            "What makes his worker rows on several sites one person (PO W7-2): the person's id "
+            "(workers.person_id); a row without a person joins the one person of the company with "
+            'that name, else the other rows without a person of that name (key "name:" + the '
+            "web's personKey: NFC, trimmed, inner spaces made one, lower case); with two or more "
+            'persons of that name it stands alone (key "row:" + the row\'s id). Two different '
+            "persons are never joined; the three shapes never meet."
         ),
     )
     name: str
