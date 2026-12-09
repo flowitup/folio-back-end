@@ -233,3 +233,37 @@ def test_golden_ivry_company_below_zero_and_a_bank_refund():
 def test_an_empty_site_has_zero_node_labels():
     flow = money_flow({}, D("0"), D("0"), D("0"), _spend("0", "0", "0"))
     assert (str(flow.company_in), str(flow.personal_in), flow.cash_advanced_count) == ("0.00", "0.00", 0)
+
+
+def test_company_spent_with_cash_is_its_two_parts_golden_vitry_and_montreuil():
+    """Block 3's "Quỹ công ty 88 578,50 € (gồm 900,00 € tiền mặt ứng trước)": the company purse's
+    spending plus the cash advanced, each to the cent. Montreuil has no cash advance: 50 282,68."""
+    vitry = money_flow(
+        {("client_payments", "company"): (D("93061.68"), 2), ("releases", "personal"): (D("1500.00"), 1)},
+        cash_advanced=D("900.00"),
+        spent_company=D("87678.50"),
+        spent_personal=D("5184.60"),
+        purse_spend=_spend("87678.50", "5184.60", "1861.20"),
+        cash_advanced_count=2,
+    )
+    assert vitry.company_spent_with_cash == D("87678.50") + vitry.cash_advanced == D("88578.50")
+    montreuil = money_flow(
+        {("client_payments", "company"): (D("27600.00"), 1)},
+        cash_advanced=D("0"),
+        spent_company=D("50282.68"),
+        spent_personal=D("757.60"),
+        purse_spend=_spend("50282.68", "757.60", "120.00"),
+    )
+    assert montreuil.company_spent_with_cash == D("50282.68")
+    assert str(money_flow({}, D("0"), D("0"), D("0"), _spend("0", "0", "0")).company_spent_with_cash) == "0.00"
+
+
+def test_as_of_is_the_day_handed_in_the_paris_day_at_23_30_utc():
+    from datetime import date, datetime, timezone
+
+    from app.domain.time import business_today
+
+    day = business_today(datetime(2026, 12, 8, 23, 30, tzinfo=timezone.utc))
+    flow = money_flow({}, D("0"), D("0"), D("0"), _spend("0", "0", "0"), as_of=day)
+    assert flow.as_of == date(2026, 12, 9)
+    assert money_flow({}, D("0"), D("0"), D("0"), _spend("0", "0", "0")).as_of is None

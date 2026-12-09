@@ -116,4 +116,6 @@ def money_flow_meta(flow: Optional[MoneyFlow], cells: Optional[dict[str, dict]] 
         },
         "credit_notes": {"total": str(notes_total), "count": notes_count},
         "cash_advanced_count": flow.cash_advanced_count,
+        "company_spent_with_cash": str(flow.company_spent_with_cash),
+        "as_of": flow.as_of.isoformat() if flow.as_of is not None else None,
     }

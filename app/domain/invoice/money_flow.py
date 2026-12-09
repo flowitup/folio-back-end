@@ -26,12 +26,16 @@
   terms: ``company_in`` / ``personal_in`` ("vào" of each purse) are the inflow rows of that
   purse added (``personal_added`` included), and add up to ``in_total``; ``cash_advanced_count``
   is the number of cash advances behind ``cash_advanced`` (every row counted, as the inflow
-  counts).
+  counts); ``company_spent_with_cash`` is the company purse's spending plus ``cash_advanced``
+  ("Quỹ công ty 88 578,50 € (gồm 900,00 € tiền mặt ứng trước)", block 3), each part to the
+  cent first, so it equals the two parts as served; ``as_of`` is the business day the
+  request read, once (the billing documents' ``as_of``, one server day on the three blocks).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Mapping, Optional, Tuple
 
@@ -93,6 +97,8 @@ class MoneyFlow:
     company_in: Decimal = ZERO
     personal_in: Decimal = ZERO
     cash_advanced_count: int = 0
+    company_spent_with_cash: Decimal = ZERO
+    as_of: Optional[date] = None
 
 
 def money_flow(
@@ -102,6 +108,7 @@ def money_flow(
     spent_personal: Decimal,
     purse_spend: Mapping[str, Decimal],
     cash_advanced_count: int = 0,
+    as_of: Optional[date] = None,
 ) -> MoneyFlow:
     """Build the money flow of one site.
 
@@ -110,7 +117,8 @@ def money_flow(
     the purse spend of the balances (``company_spent_total`` / ``personal_spent_total``).
     ``purse_spend``: ``company`` / ``personal`` / ``unassigned`` totals of
     ``spent_by_purse_and_type`` ("đã chi" by purse, floored at 0 as served).
-    ``cash_advanced_count``: the cash-advance rows behind ``cash_advanced``.
+    ``cash_advanced_count``: the cash-advance rows behind ``cash_advanced``. ``as_of``: the
+    business day the caller read once for the whole answer (``app.domain.time.business_today``).
     """
     released_company = sum((released.get((source, COMPANY), (ZERO, 0))[0] for source in RELEASE_SOURCES), ZERO)
     released_personal = sum((released.get((source, PERSONAL), (ZERO, 0))[0] for source in RELEASE_SOURCES), ZERO)
@@ -151,4 +159,6 @@ def money_flow(
         company_in=cents(sum((row.total for row in rows if row.purse == COMPANY), ZERO)),
         personal_in=cents(sum((row.total for row in rows if row.purse == PERSONAL), ZERO)),
         cash_advanced_count=cash_advanced_count,
+        company_spent_with_cash=cents(cents(spent_company) + cash),
+        as_of=as_of,
     )

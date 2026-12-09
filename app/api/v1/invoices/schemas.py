@@ -412,6 +412,21 @@ class MoneyFlowSchema(BaseModel):
     spent_by_type: MoneyFlowSpentByTypeSchema
     credit_notes: MoneyFlowCellSchema
     cash_advanced_count: int
+    company_spent_with_cash: str = Field(
+        ...,
+        description=(
+            "The company purse's spending plus cash_advanced, each part to the cent first: "
+            '"Quỹ công ty 88 578,50 € (gồm 900,00 € tiền mặt ứng trước)" (block 3). Equals '
+            "company_spent_total + cash_advanced as served."
+        ),
+    )
+    as_of: Optional[str] = Field(
+        ...,
+        description=(
+            "YYYY-MM-DD: the Paris business day this answer was read on (one read per request), "
+            "the same day as the billing documents' summary.as_of and the overview's as_of."
+        ),
+    )
 
 
 def _invoice_list_response_model():

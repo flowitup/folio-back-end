@@ -267,6 +267,7 @@ def test_the_list_answer_is_in_the_openapi_document(purse_app):
     assert "money_flow" in props and "MoneyFlowSchema" in doc["components"]["schemas"]
     flow_props = doc["components"]["schemas"]["MoneyFlowSchema"]["properties"]
     assert {"purse_in", "spent_by_type", "credit_notes", "cash_advanced_count"} <= set(flow_props)
+    assert {"company_spent_with_cash", "as_of"} <= set(flow_props)
     assert "SpentByPurseAndTypeSchema" in doc["components"]["schemas"]
 
 
@@ -274,8 +275,12 @@ def test_the_money_flow_balances_on_the_fixture(purse_app):
     # Gate C6. In: F-1 5 000,00 "Giải ngân" → company; F-2 40,00 bank refund → personal; the
     # personal purse is 40 − 240 = −200,00 → "Tiền cá nhân bỏ thêm" 200,00; 5 240,00 vào quỹ.
     # 5 240,00 + 50,00 no purse = 1 605,00 đã chi + 300,00 cash advance + 3 385,00 left.
+    from app.domain.time import business_today
+
+    before = business_today().isoformat()
     meta = _get(purse_app, "sp_admin@test.com", f"/api/v1/projects/{purse_app._site_id}/invoices")
-    flow = meta["money_flow"]
+    flow = dict(meta["money_flow"])
+    assert flow.pop("as_of") in {before, business_today().isoformat()}
     assert flow == {
         "inflows": [
             {"source": "releases", "purse": "company", "total": "5000.00", "count": 1},
@@ -301,6 +306,7 @@ def test_the_money_flow_balances_on_the_fixture(purse_app):
         },
         "credit_notes": {"total": "-35.00", "count": 2},
         "cash_advanced_count": 1,
+        "company_spent_with_cash": "1615.00",
     }
     # The same releases as the meta's purse totals, the same cash advance.
     assert meta["funds_released_company_total"] == 5000.0 and meta["funds_released_personal_total"] == 40.0
@@ -327,6 +333,28 @@ def test_the_node_labels_are_the_sums_of_what_is_served_beside_them(purse_app):
     assert sum(_c(node["total"]) for node in flow["spent_by_type"].values()) == _c(flow["spent"])
     assert _c(flow["credit_notes"]["total"]) == sum(_c(cells[p]["credit_notes"]["total"]) for p in cells)
     assert flow["credit_notes"]["count"] == sum(cells[p]["credit_notes"]["count"] for p in cells)
+    # "Quỹ công ty … (gồm … tiền mặt ứng trước)": equals its two parts as served.
+    assert _c(flow["company_spent_with_cash"]) == _c(meta["company_spent_total"]) + _c(flow["cash_advanced"])
+
+
+def test_the_money_flow_day_is_the_paris_business_day_read_once(purse_app, monkeypatch):
+    """One server day on the three blocks (PO W3-9 (4)): at 23:30Z on 8 December it is already
+    the 9th in Paris, and the money flow says so, as the billing documents' summary does."""
+    from datetime import datetime, timezone
+
+    import app.api.v1.invoices.invoice_routes as routes
+    from app.domain.time import business_today
+
+    reads = []
+
+    def at_2330z():
+        reads.append(1)
+        return business_today(datetime(2026, 12, 8, 23, 30, tzinfo=timezone.utc))
+
+    monkeypatch.setattr(routes, "business_today", at_2330z)
+    meta = _get(purse_app, "sp_admin@test.com", f"/api/v1/projects/{purse_app._site_id}/invoices")
+    assert meta["money_flow"]["as_of"] == "2026-12-09"
+    assert len(reads) == 1
 
 
 def _vitry_cells(D):

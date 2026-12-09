@@ -55,6 +55,7 @@ from app.domain.exceptions.invoice_exceptions import (
     WorkerNotInProjectError,
 )
 from app.domain.invoice.money_flow import money_flow as build_money_flow
+from app.domain.time import business_today
 from app.domain.payment_methods.exceptions import PaymentMethodNotActiveError, PaymentMethodNotFoundError
 from app.infrastructure.database.models.invoice import InvoiceModel
 from app.infrastructure.rate_limiter import limiter
@@ -415,6 +416,8 @@ def list_invoices(project_id: str):
                 personal_spent_raw,
                 purse_spend_totals(spend_cells),
                 cash_advanced_count,
+                # One read of the business day for the answer (the billing documents' as_of).
+                as_of=business_today(),
             ),
             spend_cells,
         )
