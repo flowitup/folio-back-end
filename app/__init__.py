@@ -391,6 +391,22 @@ def _configure_di_container() -> None:
 
     _c.project_spent_reader = _ProjectSpentReader(db.session)
 
+    # Company overview (S3-BE-11): the company page in one answer, grouped by site, through
+    # the same readers as the site routes.
+    from app.application.companies.overview import GetCompanyOverviewUseCase as _CompanyOverview
+    from app.infrastructure.database.repositories.sqlalchemy_company_overview_reader import (
+        SqlAlchemyCompanyOverviewReader as _CompanyOverviewReader,
+    )
+
+    _c.get_company_overview_usecase = _CompanyOverview(_CompanyOverviewReader(db.session))
+
+    # The list behind the company page's tile "Chi bằng tiền cá nhân" (read only).
+    from app.application.companies.personal_expenses import (
+        ListCompanyPersonalExpensesUseCase as _CompanyPersonalExpenses,
+    )
+
+    _c.list_company_personal_expenses_usecase = _CompanyPersonalExpenses(_CompanyOverviewReader(db.session))
+
     _activity_repo = SQLAlchemyLaborActivityRepository(db.session)
     _c.labor_activity_repository = _activity_repo
     _c.create_labor_activity_usecase = CreateLaborActivityUseCase(_activity_repo)

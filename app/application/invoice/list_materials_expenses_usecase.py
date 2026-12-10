@@ -67,6 +67,15 @@ class MaterialsExpensesSummary:
     # What the bank still owes (refunded_by neither 'bank' nor 'both'); overlaps
     # refundable_amount, which is the company channel.
     bank_outstanding: float = 0.0
+    # Gate C7: the rows behind the two waiting figures and the two refunded ones (the
+    # refunds diagram's lanes), and every tracked expense once (its base box "{n} khoản
+    # cần hoàn"). Per lane, waiting + done = flagged, amounts and counts.
+    refundable_count: int = 0
+    bank_outstanding_count: int = 0
+    refunded_by_company_count: int = 0
+    refunded_by_bank_count: int = 0
+    flagged_total: float = 0.0
+    flagged_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -209,6 +218,12 @@ class ListMaterialsExpensesUseCase:
                 refunded_by_bank=agg["refunded_by_bank"],
                 refunded_by_both=agg["refunded_by_both"],
                 bank_outstanding=agg.get("bank_outstanding", 0.0),
+                refundable_count=agg.get("refundable_count", 0),
+                bank_outstanding_count=agg.get("bank_outstanding_count", 0),
+                refunded_by_company_count=agg.get("refunded_by_company_count", 0),
+                refunded_by_bank_count=agg.get("refunded_by_bank_count", 0),
+                flagged_total=agg.get("flagged_total", 0.0),
+                flagged_count=agg.get("flagged_count", 0),
             )
 
         return MaterialsExpensesResult(items=items, total=total, limit=limit, offset=offset, summary=summary)

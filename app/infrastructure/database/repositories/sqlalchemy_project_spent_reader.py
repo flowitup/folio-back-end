@@ -73,10 +73,10 @@ from app.application.projects.ports import ProjectSpent, ProjectSpentReaderPort
 from app.domain.labor.banked_hours_bonus import bonus_for_banked_hours
 from app.infrastructure.adapters.sqlalchemy_labor_entry import bonus_rates_by_worker_month
 from app.infrastructure.database.invoice_spend_rules import (
-    is_company_paid,
     items_total,
     load_company_paid_method_ids,
     load_personal_method_ids,
+    spend_purse,
 )
 from app.infrastructure.database.models.invoice import InvoiceModel
 from app.infrastructure.database.models.labor_entry import LaborEntryModel
@@ -258,14 +258,16 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
             company_id = company_by_project.get(pid)
             company_paid_ids = methods_by_company.get(company_id, set()) if company_id else set()
             personal_ids = personal_methods_by_company.get(company_id, set()) if company_id else set()
-            if is_company_paid(
+            purse = spend_purse(
                 payment_method_id=row.payment_method_id,
                 refundable_status=row.refundable_status,
                 refunded_by=row.refunded_by,
                 company_paid_ids=company_paid_ids,
-            ):
+                personal_ids=personal_ids,
+            )
+            if purse == "company":
                 credits[pid] = credits.get(pid, zero) + amount
-            elif row.payment_method_id is not None and row.payment_method_id in personal_ids:
+            elif purse == "personal":
                 # Same personal-purse predicate as sum_spent_split (a company-reimbursed row
                 # was already taken by the company branch above).
                 personal[pid] = personal.get(pid, zero) + amount
@@ -285,10 +287,16 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
             # Per worker and per month, and only then summed: overpaying one worker must not
             # cancel what another is still owed, a month paid too much must not cancel another
             # month of the same worker, and no shortfall may go negative.
-            unpaid = sum(
-                (max(cost - paid_m.get(key, zero), zero) for key, cost in accrued_m.items()),
-                zero,
-            )
+            unpaid_by_month: dict[str, Decimal] = {}
+            unpaid_by_worker: dict[UUID, dict[str, Decimal]] = {}
+            for (worker_id, (year, month)), cost in accrued_m.items():
+                shortfall = max(cost - paid_m.get((worker_id, (year, month)), zero), zero)
+                if shortfall > 0:
+                    key_month = f"{year:04d}-{month:02d}"
+                    unpaid_by_month[key_month] = unpaid_by_month.get(key_month, zero) + shortfall
+                    worker_months = unpaid_by_worker.setdefault(worker_id, {})
+                    worker_months[key_month] = worker_months.get(key_month, zero) + shortfall
+            unpaid = sum(unpaid_by_month.values(), zero)
             # Labor costs what was paid out plus what is still owed. Where a worker was
             # paid more than they logged in a month — wages paid without the attendance
             # recorded, or a payment tagged to no worker or no month — the extra really did
@@ -308,5 +316,7 @@ class SqlAlchemyProjectSpentReader(ProjectSpentReaderPort):
                 personal_by_type={k: v for k, v in personal_by_type[pid].items()},
                 unassigned=max(unassigned.get(pid, zero), zero),
                 unassigned_by_type={k: v for k, v in unassigned_by_type[pid].items()},
+                labor_unpaid_by_month=dict(sorted(unpaid_by_month.items())),
+                labor_unpaid_by_worker={w: dict(sorted(m.items())) for w, m in unpaid_by_worker.items()},
             )
         return result

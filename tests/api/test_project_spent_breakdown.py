@@ -739,6 +739,10 @@ def test_unpaid_is_reconciled_per_worker_not_project_wide(invitation_app, credit
         # Alice is 500 over, Bob is 500 short. Netting project-wide would report 0 owed;
         # Bob is still owed 500.
         assert r.labor_unpaid == pytest.approx(Decimal("500"))
+        # Kept per worker for the company overview: only Bob, only his month (Alice's 500 over
+        # is not owed and cancels nothing).
+        assert r.labor_unpaid_by_worker == {bob.id: {"2025-06": Decimal("500")}}
+        assert r.labor_unpaid_by_month == {"2025-06": Decimal("500")}
         assert r.total == pytest.approx(Decimal("1500"))
         assert r.by_credits + r.personal + r.unassigned + r.labor_unpaid == pytest.approx(r.total)
 
@@ -787,6 +791,7 @@ def test_an_overpaid_month_never_settles_another_month(invitation_app, credit_pr
         assert r.labor_accrued == pytest.approx(Decimal("900"))
         assert r.labor_paid == pytest.approx(Decimal("750"))
         assert r.labor_unpaid == pytest.approx(Decimal("200"))
+        assert r.labor_unpaid_by_worker == {worker.id: {"2025-09": Decimal("200")}}
         # The July advance left an account for real: labor costs 750 paid + 200 owed.
         assert r.total == pytest.approx(Decimal("950"))
         assert r.by_credits + r.personal + r.unassigned + r.labor_unpaid == pytest.approx(r.total)

@@ -233,3 +233,81 @@ class UpsertCompanyProfileRequest(_StrictBase):
     logo_url: Optional[HttpUrl] = None
     default_payment_terms: Optional[str] = Field(None, max_length=500)
     prefix_override: Optional[str] = Field(None, pattern=r"^[A-Z0-9]{1,8}$", max_length=8)
+
+
+# ---------------------------------------------------------------------------
+# GET /projects/<id>/billing-documents — the list answer (S3-BE-11, wave 2)
+# ---------------------------------------------------------------------------
+
+
+class ProjectBillingDocumentItemSchema(BaseModel):
+    """One document of the site list. Amounts in euros on the cent; dates ISO."""
+
+    id: str
+    kind: str
+    document_number: str
+    status: str
+    issue_date: str
+    recipient_name: str
+    total_ht: float
+    total_ttc: float
+    payment_due_date: Optional[str] = Field(
+        None, description="The facture's due date; null for a devis or without one."
+    )
+    overdue_days: Optional[int] = Field(
+        None,
+        description=(
+            "Whole days past the due date of an unpaid facture (sent or overdue) on the business day "
+            "(Europe/Paris), the rule of the company overview's client_owed.overdue; null when not overdue. "
+            "Clients print it and never compare the date with their own clock."
+        ),
+    )
+
+
+class NotYetInvoicedSchema(BaseModel):
+    """Q3 "Chưa lập hóa đơn" with the two parts of its rule line (TTC, design gate C4):
+    ``amount`` = max(``accepted_total`` − ``invoiced_total``, 0). ``accepted_total`` = the
+    accepted devis; ``invoiced_total`` = the factures not cancelled (draft, sent, overdue,
+    paid). The client prints the three and computes none."""
+
+    accepted_total: float
+    invoiced_total: float
+    amount: float
+
+
+class DocumentStepSchema(BaseModel):
+    """One step of the documents line: how many documents and their TTC total on the cent."""
+
+    count: int
+    total: float
+
+
+class ProjectBillingDocumentsSummarySchema(BaseModel):
+    """The site's documents by step (design gate C5), the same function as the company overview's
+    ``totals.documents``: accepted devis, then the factures by step; "sent_not_due" and "overdue"
+    together are what the client still owes, overdue on the business day (Europe/Paris)."""
+
+    accepted_quotes: DocumentStepSchema
+    draft: DocumentStepSchema
+    sent_not_due: DocumentStepSchema
+    overdue: DocumentStepSchema
+    paid: DocumentStepSchema
+    cancelled: DocumentStepSchema
+    as_of: str = Field(
+        ...,
+        description=(
+            "The business day (Europe/Paris, 'YYYY-MM-DD') the steps and each item's overdue_days are "
+            "read on: the same day and the same name as labor-owed-workers' as_of. Clients print it "
+            "('đến {ngày}') and never their own clock."
+        ),
+    )
+
+
+class ProjectBillingDocumentListResponse(BaseModel):
+    """The documents of a site the caller may open. ``not_yet_invoiced`` is present only for
+    an administrator of the site's company (or platform ops), null when the site has no
+    accepted devis; absent for anyone else (no client-invoice figure)."""
+
+    billing_documents: list[ProjectBillingDocumentItemSchema]
+    not_yet_invoiced: Optional[NotYetInvoicedSchema] = None
+    summary: Optional[ProjectBillingDocumentsSummarySchema] = None

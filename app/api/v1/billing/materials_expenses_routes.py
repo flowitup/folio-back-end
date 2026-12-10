@@ -99,7 +99,10 @@ def list_materials_expenses():
 
     Response: { items: [...], total, limit, offset, summary }
     summary is { refundable_amount, refunded_total, refunded_by_company, refunded_by_bank,
-    refunded_by_both, bank_outstanding }
+    refunded_by_both, bank_outstanding, refundable_count, bank_outstanding_count,
+    refunded_by_company_count, refunded_by_bank_count, flagged_total, flagged_count }
+    (gate C7: the counts of the rows behind the four lane figures, and every tracked
+    expense once: per lane, waiting + done = flagged)
     (aggregated over the full filter set, not just the page, and regardless of q)
     when refundable=true, else null.
     """

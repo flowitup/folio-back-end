@@ -229,6 +229,33 @@ class IInvoiceRepository(ABC):
         """
         ...
 
+    def sum_funds_released_by_source(self, project_id: UUID) -> dict[tuple[str, str], tuple[Decimal, int]]:
+        """The releases by source and purse, with counts (S3-BE-11, gate C6, the money flow).
+
+        ``(source, purse) -> (total, count)``: source ``client_payments`` / ``releases`` /
+        ``releases_not_bank_money`` / ``bank_refunds`` (the row's bank-credit kind; a manual row
+        flagged "Không phải tiền NH" is ``releases_not_bank_money``), purse ``company`` / ``personal`` by the
+        rule of ``sum_funds_released_split``. Cash advances are left out. Raw totals.
+        """
+        raise NotImplementedError
+
+    def count_cash_advances(self, project_id: UUID) -> int:
+        """The cash advances ("Tiền mặt ứng trước") of the project, counted: the released_funds
+        rows flagged ``is_cash_advance``, the rows behind ``cash_advanced_total`` (S3-BE-11, the
+        money flow's ``cash_advanced_count``). Every row counts, as the inflow counts."""
+        raise NotImplementedError
+
+    def sum_spent_by_purse_and_type(self, project_id: UUID) -> dict[str, dict]:
+        """Spend by purse and by kind, one scan (S3-BE-11).
+
+        ``{purse: {"by_type": {kind: (total, count)}, "credit_notes": (total, count)}}`` for
+        the purses ``company``, ``personal``, ``unassigned`` (the shared ``spend_purse`` rule)
+        and the kinds labor, materials_services, others. A credit note nets the kind of the
+        invoice it refunds or is applied to (else materials_services) and counts in no kind.
+        Signed totals, no floor.
+        """
+        raise NotImplementedError
+
     @abstractmethod
     def find_by_source_billing_document_id(self, source_doc_id: UUID) -> Optional[Invoice]:
         """Return the released_funds invoice auto-created for a paid facture, or None."""
@@ -383,6 +410,9 @@ class IInvoiceRepository(ABC):
           refunded_total       — sum of totals where status == 'refunded'
           refunded_by_company  — refunded_total subset where refunded_by is NULL or 'company'
           refunded_by_bank     — refunded_total subset where refunded_by == 'bank'
+          flagged_total        — every tracked expense once (gate C7)
+        and ints refundable_count, bank_outstanding_count, refunded_by_company_count,
+        refunded_by_bank_count, flagged_count: the rows behind those figures (gate C7).
         """
         ...
 

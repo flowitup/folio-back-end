@@ -367,3 +367,44 @@ def test_wage_export_carries_these_figures_through_the_app_s_wiring(client, owed
     assert header[-2:] == ("Đã trả", "Còn nợ")
     son = next(r for r in rows if r and r[0] == "Hoàng Văn Sơn")
     assert (son[-2], son[-1]) == (5660, 1200)
+
+
+# ---------------------------------------------------------------------------
+# The project's month table (S3-BE-11, TL review C3): block 1 of the site page
+# ---------------------------------------------------------------------------
+
+
+def test_month_table_adds_every_worker_and_never_nets(client, owed_app, admin_h):
+    """Settled workers count too (Eve's September); October's 500 paid ahead by Sơn is
+    overpaid and never settles Dung's 300 of the same month."""
+    body = _get(client, owed_app, admin_h).get_json()
+    assert body["by_month"] == [
+        {"month": "2026-09", "earned": "2620.00", "paid": "2620.00", "owed": "0.00", "overpaid": "0.00"},
+        {"month": "2026-10", "earned": "2940.00", "paid": "3140.00", "owed": "300.00", "overpaid": "500.00"},
+        {"month": "2026-11", "earned": "1880.00", "paid": "300.00", "owed": "1580.00", "overpaid": "0.00"},
+    ]
+    assert body["totals"] == {"earned": "7440.00", "paid": "6060.00", "owed": "1880.00", "overpaid": "500.00"}
+    assert body["totals"]["owed"] == body["total_owed"]
+    assert body["paid_without_month"] == "150.00"  # Bao's payment with no month settles none
+
+
+def test_month_table_owed_is_the_site_labor_unpaid(client, owed_app, admin_h):
+    project = client.get(f"/api/v1/projects/{owed_app._ids['project']}", headers=admin_h).get_json()
+    project = project.get("project", project)
+    totals = _get(client, owed_app, admin_h).get_json()["totals"]
+    assert f"{float(project['labor_unpaid']):.2f}" == totals["owed"]
+
+
+def test_month_table_of_a_member_is_their_own(client, owed_app, member_h):
+    body = _get(client, owed_app, member_h).get_json()
+    assert body["by_month"] == [
+        {"month": "2026-11", "earned": "180.00", "paid": "100.00", "owed": "80.00", "overpaid": "0.00"}
+    ]
+    assert body["totals"]["owed"] == body["total_owed"] == "80.00"
+    assert body["paid_without_month"] is None
+
+
+def test_month_table_follows_the_month_filter(client, owed_app, admin_h):
+    body = _get(client, owed_app, admin_h, "?month=2026-10").get_json()
+    assert [r["month"] for r in body["by_month"]] == ["2026-10"]
+    assert body["totals"]["owed"] == "300.00" and body["totals"]["overpaid"] == "500.00"

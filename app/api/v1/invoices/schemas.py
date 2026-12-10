@@ -288,3 +288,173 @@ __all__ = [
     "LaborPaymentsSummarySchema",
     "ErrorResponse",
 ]
+
+
+# ---------------------------------------------------------------------------
+# GET /projects/<id>/invoices — the list answer (S3-BE-11, wave 2)
+# ---------------------------------------------------------------------------
+
+
+class SpendCellSchema(BaseModel):
+    """An amount (euros, on the cent) and how many invoices make it."""
+
+    total: float
+    count: int
+
+
+class SpendByTypeSchema(BaseModel):
+    """Spend of one purse by kind. ``materials_services`` is net of the credit notes (avoir)."""
+
+    labor: SpendCellSchema
+    materials_services: SpendCellSchema
+    others: SpendCellSchema
+
+
+class PurseSpendSchema(BaseModel):
+    """Spend through one purse: ``total`` floored at 0 like the purse totals of the meta;
+    ``count`` = expenses (credit notes not counted); ``credit_notes`` = the credit notes of the
+    purse (signed total, count), each already netted into ``by_type`` under the kind of the
+    invoice it refunds or is applied to, and into ``materials_services`` when it names none."""
+
+    total: float
+    count: int
+    by_type: SpendByTypeSchema
+    credit_notes: SpendCellSchema
+
+
+class SpentByPurseAndTypeSchema(BaseModel):
+    """The site's spend ("Đã chi") by purse and by kind. ``company.total`` = ``company_spent_total``,
+    ``personal.total`` = ``personal_spent_total``, ``unassigned.total`` = ``spent_unassigned`` of
+    ``GET /projects/<id>``; the three add up to its ``spent_invoiced``. Zeros for a restricted member."""
+
+    company: PurseSpendSchema
+    personal: PurseSpendSchema
+    unassigned: PurseSpendSchema
+
+
+class MoneyFlowInflowSchema(BaseModel):
+    """One row of "Tiền vào quỹ": a source into a purse. ``source``, with the bank card's names
+    (sprint-4 po.md §11.5 W3-5, W3-6): ``client_payments`` ("Khách trả"), ``releases`` ("Giải
+    ngân", typed by a user), ``releases_not_bank_money`` (a "Giải ngân" flagged "Không phải tiền
+    NH": in "Tiền vào quỹ" and in_total, never printed under "Giải ngân"; working words "Giải ngân
+    · không phải tiền NH"), ``bank_refunds`` ("Ngân hàng hoàn chi phí") or ``personal_added``
+    ("Tiền cá nhân bỏ thêm": the part of the personal purse below zero, no count). A release row
+    is listed when the cell has at least one invoice; personal_added only when above 0.00. A
+    client that does not know a ``source`` shows the block's error state, never drops the row."""
+
+    source: str
+    purse: str
+    total: str
+    count: Optional[int]
+
+
+class MoneyFlowPursesSchema(BaseModel):
+    """Signed balance of each purse, the company overview's ``sites[].purses``."""
+
+    company: str
+    personal: str
+
+
+class MoneyFlowPurseInSchema(BaseModel):
+    """ "vào" of each purse, added by the server (the diagram's middle nodes): the ``inflows`` rows
+    of that purse, ``personal_added`` included. ``company`` + ``personal`` = ``in_total``."""
+
+    company: str
+    personal: str
+
+
+class MoneyFlowCellSchema(BaseModel):
+    """A total (string with two decimals) and the count of rows behind it."""
+
+    total: str
+    count: int
+
+
+class MoneyFlowSpentByTypeSchema(BaseModel):
+    """Each type of ``spent_by_purse_and_type`` with its three purse cells added (the diagram's
+    right-hand nodes): ``total`` = the three cells as served, signed, net of the credit notes;
+    ``count`` = their counts. The three totals add up to ``spent`` whenever no purse is floored
+    (a purse whose cells add up to less than zero counts 0.00 in ``spent``)."""
+
+    labor: MoneyFlowCellSchema
+    materials_services: MoneyFlowCellSchema
+    others: MoneyFlowCellSchema
+
+
+class MoneyFlowSchema(BaseModel):
+    """Block 3 and the money-flow diagram (gate C6); amounts are strings with two decimals.
+
+    Identity line: ``in_total`` vào quỹ + ``unassigned`` chi không thuộc quỹ nào +
+    ``company_below_zero`` quỹ công ty đang âm = ``spent`` đã chi + ``cash_advanced`` tiền mặt
+    ứng trước + ``company_left`` còn trong quỹ công ty + ``personal_left`` còn trong quỹ cá
+    nhân (a term of 0.00 is not printed). ``in_total`` = the sum of ``inflows``; ``spent`` = the
+    three purse totals of ``spent_by_purse_and_type``. ``balanced`` is true when both sides are
+    equal to the cent as printed: print the line only then, else the block's error state.
+    Null when the caller does not see the budget.
+
+    The diagram's node labels, served so no client adds terms: ``purse_in`` ("vào" of each
+    purse), ``spent_by_type`` (each type across the three purses), ``credit_notes`` (the notes of
+    the three purses, same sign as their cells, already netted inside ``spent_by_type``: never
+    taken off twice) and ``cash_advanced_count`` (the cash advances behind ``cash_advanced``; 0
+    when there is none)."""
+
+    inflows: List[MoneyFlowInflowSchema]
+    in_total: str
+    unassigned: str
+    company_below_zero: str
+    spent: str
+    cash_advanced: str
+    company_left: str
+    personal_left: str
+    purses: MoneyFlowPursesSchema
+    balanced: bool
+    purse_in: MoneyFlowPurseInSchema
+    spent_by_type: MoneyFlowSpentByTypeSchema
+    credit_notes: MoneyFlowCellSchema
+    cash_advanced_count: int
+    company_spent_with_cash: str = Field(
+        ...,
+        description=(
+            "The company purse's spending plus cash_advanced, each part to the cent first: "
+            '"Quỹ công ty 88 578,50 € (gồm 900,00 € tiền mặt ứng trước)" (block 3). Equals '
+            "company_spent_total + cash_advanced as served."
+        ),
+    )
+    as_of: Optional[str] = Field(
+        ...,
+        description=(
+            "YYYY-MM-DD: the Paris business day this answer was read on (one read per request), "
+            "the same day as the billing documents' summary.as_of and the overview's as_of."
+        ),
+    )
+
+
+def _invoice_list_response_model():
+    from pydantic import create_model
+
+    from app.api.v1.invoices.bank_credit_fields import BANK_CREDIT_META_FIELDS
+
+    bank_fields: dict = {}
+    for name in BANK_CREDIT_META_FIELDS:
+        bank_fields[f"bank_credit_{name}_total"] = (float, ...)
+        bank_fields[f"bank_credit_{name}_count"] = (int, ...)
+    return create_model(
+        "InvoiceListResponse",
+        __doc__="The invoice list of a site and its money meta (amounts in euros on the cent).",
+        invoices=(List[dict], ...),
+        total=(int, ...),
+        funds_released_total=(float, ...),
+        company_spent_total=(float, ...),
+        funds_released_company_total=(float, ...),
+        funds_released_personal_total=(float, ...),
+        personal_spent_total=(float, ...),
+        company_cash_advanced_total=(float, ...),
+        spent_by_purse_and_type=(SpentByPurseAndTypeSchema, ...),
+        money_flow=(Optional[MoneyFlowSchema], ...),
+        company_name=(Optional[str], ...),
+        restricted=(bool, ...),
+        **bank_fields,
+    )
+
+
+InvoiceListResponse = _invoice_list_response_model()

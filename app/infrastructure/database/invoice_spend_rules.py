@@ -5,6 +5,7 @@ Single source of truth for two questions every spend KPI has to answer the same 
 1. **How much is this invoice worth?** — ``items_total`` (TTC: each line's quantity x unit_price x
    (1 + vat/100) rounded to the cent, summed).
 2. **Was it funded with company money?** — ``is_company_paid``.
+3. **Which purse did it go through?** — ``spend_purse`` (company, personal or no purse).
 
 Both the Expense-page KPIs (``SqlAlchemyInvoiceRepository``) and the projects-list spend
 breakdown (``SqlAlchemyProjectSpentReader``) go through here, so the two views can never
@@ -131,3 +132,40 @@ def is_company_paid(
     is_refunded = is_company_reimbursed(refundable_status=refundable_status, refunded_by=refunded_by)
     is_paid_by_company_method = payment_method_id is not None and payment_method_id in company_paid_ids
     return is_refunded or is_paid_by_company_method
+
+
+SPEND_PURSES = ("company", "personal", "unassigned")
+# The kinds of spend a site shows ("Chi theo loại", "Tiền đi đâu"). A credit note (type
+# ``return``) is not a kind of its own: it nets the kind of the expense it refunds or is
+# applied to, else materials_services (the web's ``buildReturnCredits`` rule).
+SPEND_TYPES = ("labor", "materials_services", "others")
+
+
+def spend_purse(
+    *,
+    payment_method_id: Optional[UUID],
+    refundable_status: Optional[str],
+    refunded_by: Optional[str],
+    company_paid_ids: set[UUID],
+    personal_ids: set[UUID],
+) -> str:
+    """The purse an expense went through: ``"company"``, ``"personal"`` or ``"unassigned"``.
+
+    One rule for the three-way split of a site's spend (S3-BE-11): company when
+    ``is_company_paid`` (a company-flagged method, or reimbursed by the company);
+    personal when paid with a personal-flagged method (a company-reimbursed row was
+    already taken by the company branch); no purse otherwise (no method, or a method
+    flagged neither). Exclusive, so the three purses add up to the spend invoiced. The
+    projects reader (``spent_by_credits`` / ``spent_personal`` / ``spent_unassigned``) and
+    the invoice-list meta (``spent_by_purse_and_type``) both classify with it.
+    """
+    if is_company_paid(
+        payment_method_id=payment_method_id,
+        refundable_status=refundable_status,
+        refunded_by=refunded_by,
+        company_paid_ids=company_paid_ids,
+    ):
+        return "company"
+    if payment_method_id is not None and payment_method_id in personal_ids:
+        return "personal"
+    return "unassigned"

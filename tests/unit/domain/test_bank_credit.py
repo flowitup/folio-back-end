@@ -69,10 +69,15 @@ def test_kinds_and_what_counts():
         client_payments_count=2,
         client_payments_refunded_total=Decimal("5000"),
         client_payments_refunded_count=1,
+        client_payments_unrefunded_total=Decimal("20000"),
+        client_payments_unrefunded_count=1,
         manual_drawn_total=Decimal("2200"),
         manual_drawn_count=2,
     )
     assert sums.drawn_total == sums.manual_total + sums.bank_refund_total + sums.client_payments_refunded_total
+    # S3-BE-11: the complement is served, never computed by a client.
+    assert sums.client_payments_total == sums.client_payments_refunded_total + sums.client_payments_unrefunded_total
+    assert sums.client_payments_count == sums.client_payments_refunded_count + sums.client_payments_unrefunded_count
 
 
 def test_the_tick_survives_with_updates():
