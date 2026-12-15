@@ -44,6 +44,7 @@ from app.infrastructure.database.models.project_analysis import ProjectAnalysisM
 from app.infrastructure.database.models.project_photo import ProjectPhotoRow
 from app.infrastructure.database.models.labor_activity import LaborActivityModel
 from app.infrastructure.database.models.labor_day_description import LaborDayDescriptionModel
+from app.infrastructure.database.models.labor_week_plan_item import LaborWeekPlanItemModel
 from app.infrastructure.database.models.labor_payment_note import LaborPaymentNoteModel
 from app.infrastructure.database.models.labor_month_closure import (
     LaborMonthClosureEditModel,
@@ -108,6 +109,7 @@ __all__ = [
     "LaborRoleModel",
     "LaborActivityModel",
     "LaborDayDescriptionModel",
+    "LaborWeekPlanItemModel",
     "LaborPaymentNoteModel",
     "LaborMonthClosureModel",
     "LaborMonthClosureEditModel",
