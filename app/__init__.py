@@ -441,6 +441,12 @@ def _configure_di_container() -> None:
     if _c.export_labor_usecase is not None:
         _c.export_labor_usecase._list_day_descriptions_usecase = ListLaborDayDescriptionsUseCase(_day_desc_repo)
 
+    # Wire the weekly labor plan (planned vs actual per day).
+    from app.infrastructure.adapters.sqlalchemy_labor_week_plan import SQLAlchemyLaborWeekPlanRepository
+    from app.application.labor.labor_week_plan_usecases import LaborWeekPlanUseCases
+
+    _c.labor_week_plan_usecases = LaborWeekPlanUseCases(SQLAlchemyLaborWeekPlanRepository(db.session))
+
     # Wire labor payment note use-cases (same late-injection pattern as above).
     from app.infrastructure.adapters.sqlalchemy_labor_payment_note import SQLAlchemyLaborPaymentNoteRepository
     from app.infrastructure.adapters.sqlalchemy_worker import SQLAlchemyWorkerRepository as _PayNoteWorkerRepo

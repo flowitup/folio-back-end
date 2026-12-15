@@ -643,6 +643,7 @@ class Container:
 
     # Labor day description use cases
     set_labor_day_description_usecase: Optional[SetLaborDayDescriptionUseCase] = None
+    labor_week_plan_usecases: Optional[Any] = None  # LaborWeekPlanUseCases (weekly plan vs actual)
     list_labor_day_descriptions_usecase: Optional[ListLaborDayDescriptionsUseCase] = None
 
     # Labor payment note use cases (one note per worker per month, Payments tab)

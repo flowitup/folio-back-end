@@ -11,6 +11,7 @@ from app.domain.entities.worker import Worker
 from app.domain.entities.labor_entry import LaborEntry
 from app.domain.entities.labor_activity import LaborActivity
 from app.domain.entities.labor_day_description import LaborDayDescription
+from app.domain.entities.labor_week_plan_item import LaborWeekPlanItem
 from app.domain.entities.labor_payment_note import LaborPaymentNote
 from app.domain.entities.labor_month_closure import LaborMonthClosure, LaborMonthClosureEdit
 from app.domain.entities.worker_rate_change import WorkerRateChange
@@ -457,4 +458,33 @@ class ILaborDayDescriptionRepository(ABC):
     @abstractmethod
     def delete_by_date(self, project_id: UUID, description_date: date) -> bool:
         """Delete the description for (project_id, date). Returns True if deleted."""
+        ...
+
+
+class ILaborWeekPlanRepository(ABC):
+    """Port for the weekly labor plan (planned vs actual per day)."""
+
+    @abstractmethod
+    def list_by_range(self, project_id: UUID, date_from: date, date_to: date) -> List[LaborWeekPlanItem]:
+        """Items of a project in an inclusive date range, ordered by date then position."""
+        ...
+
+    @abstractmethod
+    def get(self, project_id: UUID, item_id: UUID) -> Optional[LaborWeekPlanItem]:
+        """One item of the project, or None."""
+        ...
+
+    @abstractmethod
+    def next_position(self, project_id: UUID, day: date) -> int:
+        """Position for a new item at the end of the day."""
+        ...
+
+    @abstractmethod
+    def save(self, item: LaborWeekPlanItem) -> LaborWeekPlanItem:
+        """Insert or update an item."""
+        ...
+
+    @abstractmethod
+    def delete(self, project_id: UUID, item_id: UUID) -> bool:
+        """Delete an item. True if a row was deleted."""
         ...
