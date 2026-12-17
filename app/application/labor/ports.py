@@ -462,29 +462,37 @@ class ILaborDayDescriptionRepository(ABC):
 
 
 class ILaborWeekPlanRepository(ABC):
-    """Port for the weekly labor plan (planned vs actual per day)."""
+    """Port for the weekly labor plan (multi-day tasks with per-day entries)."""
 
     @abstractmethod
     def list_by_range(self, project_id: UUID, date_from: date, date_to: date) -> List[LaborWeekPlanItem]:
-        """Items of a project in an inclusive date range, ordered by date then position."""
+        """Tasks of a project with at least one day in the inclusive range, each with ALL its entries.
+
+        Ordered by start date then position.
+        """
         ...
 
     @abstractmethod
     def get(self, project_id: UUID, item_id: UUID) -> Optional[LaborWeekPlanItem]:
-        """One item of the project, or None."""
+        """One task of the project (with its entries), or None."""
         ...
 
     @abstractmethod
-    def next_position(self, project_id: UUID, day: date) -> int:
-        """Position for a new item at the end of the day."""
+    def next_position(self, project_id: UUID) -> int:
+        """Position for a new task at the end of the project's plan."""
+        ...
+
+    @abstractmethod
+    def custom_groups(self, project_id: UUID) -> List[str]:
+        """Distinct group values used by the project's tasks, sorted."""
         ...
 
     @abstractmethod
     def save(self, item: LaborWeekPlanItem) -> LaborWeekPlanItem:
-        """Insert or update an item."""
+        """Insert or update a task and replace its entries by the entity's."""
         ...
 
     @abstractmethod
     def delete(self, project_id: UUID, item_id: UUID) -> bool:
-        """Delete an item. True if a row was deleted."""
+        """Delete a task and its entries. True if a row was deleted."""
         ...
