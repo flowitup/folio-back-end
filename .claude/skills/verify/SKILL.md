@@ -5,8 +5,8 @@ description: Prove that a change to the Folio API works, by running it with a re
 
 # Verify a change
 
-`pytest` runs on SQLite with most services replaced. This runs your working copy with Postgres, Redis, file storage and the
-built web app.
+`pytest` runs on SQLite with most services replaced. This runs your working copy with Postgres, Redis, file storage and
+the built web app.
 
 ## 1. Start the stack
 
@@ -33,18 +33,23 @@ curl -s $API/projects -H "Authorization: Bearer $TOKEN" | jq '.projects[].name'
 For the route you touched: the normal call, one bad input (it answers 400 or 422 with a message, never 500), and the same
 call as someone who may not (403 or 404). Then look in `api.log` for a traceback.
 
-A new migration: go up, down one step and up again on the seeded database, from this folder:
+A new migration, a lock or a cascade gets a test that reads `TEST_DATABASE_URL`, like those in `tests/migrations/`:
+pytest alone runs on SQLite and skips them. Go up, down one step and up again on the seeded database, from this folder:
 
 ```bash
-export DATABASE_URL=postgresql://folio:folio@localhost:55432/folio FLASK_ENV=development
-uv run flask db upgrade && uv run flask db downgrade && uv run flask db upgrade   # downgrade goes one step
+(
+  export DATABASE_URL=postgresql://folio:folio@localhost:55432/folio FLASK_ENV=development
+  uv run flask db upgrade && uv run flask db downgrade && uv run flask db upgrade     # downgrade goes one step
+)
 ```
 
 ## 3. Run everything
 
 ```bash
-uv run ruff check . && uv run black --check . && uv run pytest     # here
-npm run test:e2e                                                   # in ../folio-front-end: the web app still works
+uv run ruff check . && uv run black --check .
+uv run pytest -n auto --dist loadfile            # about 10 minutes on two cores
+uv run python scripts/test_on_postgres.py        # the ones that need Postgres, on the stack's server
+npm run test:e2e                                 # in ../folio-front-end: the web app still works
 ```
 
 A test that fails now and passes before your change is a finding, not noise. Never skip or loosen one to get to green.

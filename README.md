@@ -103,8 +103,11 @@ python3 scripts/check_migration_heads.py   # fails when Alembic has more than on
 uv run ruff check .
 uv run black --check .
 uv run mypy .      # report-only in CI — does not fail the build
-uv run pytest
+uv run pytest -n auto --dist loadfile
 ```
+
+pytest runs on SQLite and skips the tests that need Postgres (migrations, row locks, cascades). CI runs those too:
+`uv run python scripts/test_on_postgres.py`, with `PG_URL` set to a server where it may create databases.
 
 CI also runs the web app's browser tests against the API of the pull request. To run them on your machine, see
 `.claude/skills/verify/SKILL.md`.

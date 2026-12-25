@@ -3,14 +3,16 @@ name: CI Pipeline
 on:
   pull_request:
     branches: [master]
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # Not on labels: the release job reads them when the pull request is merged.
+    types: [opened, synchronize, reopened]
   push:
     branches: [master]
 
-# Prevent concurrent runs from conflicting
+# One run at a time. A new push to a pull request replaces the run it makes useless;
+# a run on master is never cut short, it may be releasing.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Read-only by default: this repository is public and lint-test runs the code of
 # every pull request. Only the release job widens it (see its own permissions).
@@ -28,8 +30,7 @@ jobs:
   # had to clean up inside an unrelated feature branch in #42.
   lint-test:
     runs-on: ubuntu-latest
-    # ruff + black + mypy + ~3100 pytest cases; 10 minutes started timing out in 2026-09.
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -89,8 +90,8 @@ jobs:
 
       - name: Run pytest
         id: pytest
-        timeout-minutes: 30
-        run: uv run pytest --tb=short -q --color=yes
+        # ~6100 tests: 18 minutes in one process. Each file stays in one worker (loadfile).
+        run: uv run pytest -n auto --dist loadfile --tb=short -q --color=yes
 
       - name: Write job summary
         if: always()
@@ -164,7 +165,52 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
-  # Job 3: Create the release (only on push to master, and only if the two jobs above passed).
+  # Job 3: Postgres tests — migrations, row locks (invoice numbers, paying a month), cascades.
+  #
+  # lint-test runs on SQLite and skips these. Until December 2026 CI never ran them, and 7 of
+  # the 15 files had stopped working. A merge applies its migrations to production.
+  postgres-tests:
+    name: Postgres tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: folio
+          POSTGRES_PASSWORD: folio
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U folio"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.9.26"
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Run the tests that need Postgres
+        env:
+          PG_URL: postgresql://folio:folio@localhost:5432
+        run: uv run python scripts/test_on_postgres.py
+
+  # Job 4: Create the release (only on push to master, and only if the three jobs above passed).
   #
   # needs: [lint-test] is load-bearing. This job carried no needs at all, so it
   # ran the moment the push landed — a second BEFORE lint-test even started —
@@ -192,11 +238,12 @@ jobs:
     # Holds PARENT_DISPATCH_TOKEN once the secret is moved into the `release`
     # environment (restricted to master): pull request runs can then never read it.
     environment: release
-    needs: [lint-test, browser-tests]
+    needs: [lint-test, browser-tests, postgres-tests]
     if: >-
       always()
       && needs['lint-test'].result == 'success'
       && needs['browser-tests'].result == 'success'
+      && needs['postgres-tests'].result == 'success'
       && github.event_name == 'push'
       && github.ref == 'refs/heads/master'
     # Widened over the workflow default (pull-requests: read): recording the version

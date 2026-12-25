@@ -82,6 +82,14 @@ def test_doc_company_id_set_null_after_company_delete(session):
     doc_id = uuid4()
     now = datetime.now(timezone.utc)
 
+    session.execute(
+        text(
+            "INSERT INTO users (id, email, is_active, created_at, updated_at) "
+            "VALUES (:id, 'del-test@test.com', true, :now, :now)"
+        ),
+        {"id": str(user_id), "now": now},
+    )
+
     # Insert minimal company
     session.execute(
         text(

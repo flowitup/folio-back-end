@@ -26,15 +26,20 @@ if "sqlite" in _DB_URL:
 
 
 @pytest.fixture(scope="module")
-def alembic_cfg():
-    """Build an Alembic Config pointing at the project's alembic.ini."""
-    import pathlib
-    from alembic.config import Config
+def app_at_billing():
+    """An app on a database built by the migrations up to the billing module."""
+    from app import create_app, db
+    from config import TestingConfig
+    from tests.postgres_schema import create_schema
 
-    repo_root = pathlib.Path(__file__).parents[4]  # folio-back-end/
-    cfg = Config(str(repo_root / "alembic.ini"))
-    cfg.set_main_option("sqlalchemy.url", _DB_URL)
-    return cfg
+    class PgMigrationConfig(TestingConfig):
+        DATABASE_URL = _DB_URL
+
+    app = create_app(PgMigrationConfig)
+    with app.app_context():
+        create_schema(db, "97e7156ea751")
+        db.session.remove()
+        yield app
 
 
 @pytest.fixture(scope="module")
@@ -58,7 +63,7 @@ def _table_exists(conn, table_name: str) -> bool:
     return result.scalar() == 1
 
 
-def test_migration_full_upgrade_path(alembic_cfg, pg_engine):
+def test_migration_full_upgrade_path(app_at_billing, pg_engine):
     """C3: Alembic upgrade 97e7156ea751→2d9c35848b9b then downgrade -1 round-trips cleanly.
 
     Required by spec (C3):
@@ -66,15 +71,18 @@ def test_migration_full_upgrade_path(alembic_cfg, pg_engine):
     """
     from alembic import command
 
-    # Step 1 — Stamp DB at billing-module revision (down_revision for companies)
-    command.stamp(alembic_cfg, "97e7156ea751")
+    from app import db
+    from tests.postgres_schema import alembic_cfg
 
+    cfg = alembic_cfg(_DB_URL)
+
+    # Step 1 — The database is at the billing-module revision (down_revision for companies)
     with pg_engine.connect() as conn:
-        assert _table_exists(conn, "billing_documents"), "billing_documents must exist after stamping 97e7156ea751"
+        assert _table_exists(conn, "billing_documents"), "billing_documents must exist at 97e7156ea751"
         assert not _table_exists(conn, "companies"), "companies table must NOT exist before upgrade"
 
     # Step 2 — Upgrade to companies module
-    command.upgrade(alembic_cfg, "2d9c35848b9b")
+    command.upgrade(cfg, "2d9c35848b9b")
 
     with pg_engine.connect() as conn:
         # Core companies tables created
@@ -98,7 +106,7 @@ def test_migration_full_upgrade_path(alembic_cfg, pg_engine):
         assert result.fetchone() is not None, "billing_documents.company_id column missing after upgrade"
 
     # Step 3 — Downgrade back one step (to 97e7156ea751)
-    command.downgrade(alembic_cfg, "-1")
+    command.downgrade(cfg, "97e7156ea751")
 
     with pg_engine.connect() as conn:
         # Companies tables removed
@@ -109,5 +117,7 @@ def test_migration_full_upgrade_path(alembic_cfg, pg_engine):
         # billing_documents still intact
         assert _table_exists(conn, "billing_documents"), "billing_documents must survive downgrade"
 
-    # Restore to head so subsequent tests have a clean DB
-    command.upgrade(alembic_cfg, "head")
+    # The rest of the way still applies after the round trip. On a new connection, as `flask db` has each time: the
+    # companies migration leaves a temporary table on the one it used.
+    db.engine.dispose()
+    command.upgrade(cfg, "head")

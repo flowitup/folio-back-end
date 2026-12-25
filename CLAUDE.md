@@ -26,5 +26,6 @@ storage) and `app/api/v1` (routes). `wiring.py` puts them together. The README h
 
 ```bash
 uv sync --frozen --extra dev
-uv run ruff check . && uv run black --check . && python3 scripts/check_migration_heads.py && uv run pytest
+uv run ruff check . && uv run black --check . && python3 scripts/check_migration_heads.py
+uv run pytest -n auto --dist loadfile
 ```

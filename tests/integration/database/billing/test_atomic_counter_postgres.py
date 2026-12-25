@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import threading
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -30,14 +31,26 @@ requires_postgres = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 
-def _seed_user_pg(session) -> UUID:
+def _seed_company(session) -> UUID:
+    """A new company for each test: Postgres refuses a counter for one that does not exist."""
     from app.infrastructure.database.models import UserModel
+    from app.infrastructure.database.models.company import CompanyModel
 
     user = UserModel(id=uuid4(), email=f"cnt-{uuid4().hex[:8]}@test.com", is_active=True)
     session.add(user)
     session.flush()
-    session.commit()
-    return UUID(str(user.id))
+    now = datetime.now(timezone.utc)
+    company = CompanyModel(
+        id=uuid4(),
+        legal_name="Counter Co",
+        address="1 rue des Tests",
+        created_by=user.id,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(company)
+    session.flush()
+    return company.id
 
 
 # ---------------------------------------------------------------------------
@@ -47,20 +60,15 @@ def _seed_user_pg(session) -> UUID:
 
 class TestAtomicCounterSingleThread:
     def test_atomic_numbering_single_thread(self, session):
-        """Spec #3: counter increments correctly per (user, kind, year)."""
+        """Spec #3: counter increments correctly per (company, kind, year)."""
         from app.infrastructure.database.repositories.sqlalchemy_billing_number_counter_repository import (
             SqlAlchemyBillingNumberCounterRepository,
         )
-        from app.infrastructure.database.models import UserModel
 
-        user = UserModel(id=uuid4(), email=f"cnt-st-{uuid4().hex[:8]}@test.com", is_active=True)
-        session.add(user)
-        session.flush()
-        user_id = UUID(str(user.id))
-
+        company_id = _seed_company(session)
         repo = SqlAlchemyBillingNumberCounterRepository(session)
 
-        vals = [repo.next_value(user_id, BillingDocumentKind.DEVIS, 2026) for _ in range(5)]
+        vals = [repo.next_value(company_id, BillingDocumentKind.DEVIS, 2026) for _ in range(5)]
         assert vals == [1, 2, 3, 4, 5]
 
     def test_new_year_restarts_at_one(self, session):
@@ -68,16 +76,11 @@ class TestAtomicCounterSingleThread:
         from app.infrastructure.database.repositories.sqlalchemy_billing_number_counter_repository import (
             SqlAlchemyBillingNumberCounterRepository,
         )
-        from app.infrastructure.database.models import UserModel
 
-        user = UserModel(id=uuid4(), email=f"cnt-yr-{uuid4().hex[:8]}@test.com", is_active=True)
-        session.add(user)
-        session.flush()
-        user_id = UUID(str(user.id))
-
+        company_id = _seed_company(session)
         repo = SqlAlchemyBillingNumberCounterRepository(session)
-        v2025 = repo.next_value(user_id, BillingDocumentKind.DEVIS, 2025)
-        v2026 = repo.next_value(user_id, BillingDocumentKind.DEVIS, 2026)
+        v2025 = repo.next_value(company_id, BillingDocumentKind.DEVIS, 2025)
+        v2026 = repo.next_value(company_id, BillingDocumentKind.DEVIS, 2026)
         # Both start at 1 — independent keys
         assert v2025 == 1
         assert v2026 == 1
@@ -86,17 +89,12 @@ class TestAtomicCounterSingleThread:
         from app.infrastructure.database.repositories.sqlalchemy_billing_number_counter_repository import (
             SqlAlchemyBillingNumberCounterRepository,
         )
-        from app.infrastructure.database.models import UserModel
 
-        user = UserModel(id=uuid4(), email=f"cnt-kd-{uuid4().hex[:8]}@test.com", is_active=True)
-        session.add(user)
-        session.flush()
-        user_id = UUID(str(user.id))
-
+        company_id = _seed_company(session)
         repo = SqlAlchemyBillingNumberCounterRepository(session)
-        d1 = repo.next_value(user_id, BillingDocumentKind.DEVIS, 2026)
-        f1 = repo.next_value(user_id, BillingDocumentKind.FACTURE, 2026)
-        d2 = repo.next_value(user_id, BillingDocumentKind.DEVIS, 2026)
+        d1 = repo.next_value(company_id, BillingDocumentKind.DEVIS, 2026)
+        f1 = repo.next_value(company_id, BillingDocumentKind.FACTURE, 2026)
+        d2 = repo.next_value(company_id, BillingDocumentKind.DEVIS, 2026)
         assert d1 == 1
         assert f1 == 1  # independent
         assert d2 == 2
@@ -109,8 +107,8 @@ class TestAtomicCounterSingleThread:
 
 @requires_postgres
 @pytest.mark.requires_postgres
-def test_atomic_numbering_concurrent_postgres():
-    """Spec #4: N parallel threads → no duplicate (user_id, kind, document_number).
+def test_atomic_numbering_concurrent_postgres(tables):
+    """Spec #4: N parallel threads → no duplicate (company_id, kind, document_number).
 
     Each thread opens its own SQLAlchemy session + transaction, calls next_value,
     commits, then records the sequence number it received. At the end we assert
@@ -120,7 +118,6 @@ def test_atomic_numbering_concurrent_postgres():
     """
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
-    from app.infrastructure.database.models import UserModel
     from app.infrastructure.database.repositories.sqlalchemy_billing_number_counter_repository import (
         SqlAlchemyBillingNumberCounterRepository,
     )
@@ -131,12 +128,9 @@ def test_atomic_numbering_concurrent_postgres():
 
     N_THREADS = 8
 
-    # Seed a user in a dedicated session so FK constraint is satisfied
     setup_session = SessionFactory()
-    user = UserModel(id=uuid4(), email=f"concurrent-{uuid4().hex[:8]}@test.com", is_active=True)
-    setup_session.add(user)
+    company_id = _seed_company(setup_session)
     setup_session.commit()
-    user_id = UUID(str(user.id))
     setup_session.close()
 
     results: list[int] = []
@@ -147,7 +141,7 @@ def test_atomic_numbering_concurrent_postgres():
         session = SessionFactory()
         try:
             repo = SqlAlchemyBillingNumberCounterRepository(session)
-            val = repo.next_value(user_id, BillingDocumentKind.DEVIS, 2026)
+            val = repo.next_value(company_id, BillingDocumentKind.DEVIS, 2026)
             session.commit()
             with lock:
                 results.append(val)
@@ -187,7 +181,7 @@ class TestBumpToAtLeast:
     def test_bump_inserts_absent_row(self, session):
         """Absent counter row → insert with next_value = value + 1."""
         repo = self._make_repo(session)
-        company_id = uuid4()
+        company_id = _seed_company(session)
         result = repo.bump_to_at_least(company_id, BillingDocumentKind.FACTURE, 2025, 7)
         # next_value stored should be 8 (= value + 1)
         assert result == 8
@@ -198,7 +192,7 @@ class TestBumpToAtLeast:
     def test_bump_higher_value_updates(self, session):
         """Existing counter with next_value=3, bump to 7 → next_value becomes 8."""
         repo = self._make_repo(session)
-        company_id = uuid4()
+        company_id = _seed_company(session)
         # seed counter to next_value=3 (claimed 1, 2; stored 3)
         repo.next_value(company_id, BillingDocumentKind.DEVIS, 2025)  # → 1, next=2
         repo.next_value(company_id, BillingDocumentKind.DEVIS, 2025)  # → 2, next=3
@@ -208,7 +202,7 @@ class TestBumpToAtLeast:
     def test_bump_lower_value_does_not_regress(self, session):
         """bump_to_at_least(5) after counter is at 8 → counter stays at 8."""
         repo = self._make_repo(session)
-        company_id = uuid4()
+        company_id = _seed_company(session)
         # seed counter to next_value=8
         repo.bump_to_at_least(company_id, BillingDocumentKind.FACTURE, 2026, 7)
         # try to bump down
@@ -218,7 +212,7 @@ class TestBumpToAtLeast:
     def test_bump_then_next_value_continues_from_bumped(self, session):
         """After bump(5), next_value() returns 6 (not 1)."""
         repo = self._make_repo(session)
-        company_id = uuid4()
+        company_id = _seed_company(session)
         repo.bump_to_at_least(company_id, BillingDocumentKind.FACTURE, 2025, 5)
         val = repo.next_value(company_id, BillingDocumentKind.FACTURE, 2025)
         assert val == 6

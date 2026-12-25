@@ -51,6 +51,14 @@ def test_partial_unique_blocks_dual_primary(pg_session):
     user_id = uuid4()
     now = datetime.now(timezone.utc)
 
+    pg_session.execute(
+        text(
+            "INSERT INTO users (id, email, is_active, created_at, updated_at) "
+            "VALUES (:id, 'dual-primary@test.com', true, :now, :now)"
+        ),
+        {"id": str(user_id), "now": now},
+    )
+
     # First company + access row (primary=TRUE)
     cid1, cid2 = uuid4(), uuid4()
     pg_session.execute(
