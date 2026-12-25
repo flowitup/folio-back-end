@@ -104,7 +104,67 @@ jobs:
           echo "| mypy | ${{ steps.mypy.outcome || 'N/A' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| pytest | ${{ steps.pytest.outcome || 'N/A' }} |" >> $GITHUB_STEP_SUMMARY
 
-  # Job 2: Create the release (only on push to master, and only if lint-test passed).
+  # Job 2: Browser tests — the real web app against this commit's API, Postgres, Redis and file storage.
+  #
+  # pytest runs on SQLite with most services replaced, and nothing here ever opened a screen. The suite and
+  # the script that starts the stack live in folio-front-end; `verify` in .claude/skills runs the same.
+  browser-tests:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout this API
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.sha }}
+          path: folio-back-end
+          persist-credentials: false
+
+      # A change that spans both repos uses the same branch name in each: test the two together.
+      - name: Get the web app
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          REPO=https://github.com/flowitup/folio-front-end.git
+          REF=master
+          if [ -n "$HEAD_REF" ] && git ls-remote --exit-code "$REPO" "refs/heads/$HEAD_REF" >/dev/null; then
+            REF="$HEAD_REF"
+          fi
+          git clone -q --depth 1 --branch "$REF" "$REPO" folio-front-end
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: folio-front-end/package-lock.json
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.9.26"
+
+      - name: Start the stack
+        working-directory: folio-front-end
+        run: npm ci && scripts/e2e/stack.sh up
+
+      - name: Run the browser tests
+        working-directory: folio-front-end
+        run: npm run test:e2e
+
+      - name: Keep the report and the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-tests
+          path: |
+            folio-front-end/playwright-report/
+            folio-front-end/test-results/
+            folio-front-end/.e2e/*.log
+          include-hidden-files: true
+          retention-days: 7
+
+  # Job 3: Create the release (only on push to master, and only if the two jobs above passed).
   #
   # needs: [lint-test] is load-bearing. This job carried no needs at all, so it
   # ran the moment the push landed — a second BEFORE lint-test even started —
@@ -132,10 +192,11 @@ jobs:
     # Holds PARENT_DISPATCH_TOKEN once the secret is moved into the `release`
     # environment (restricted to master): pull request runs can then never read it.
     environment: release
-    needs: [lint-test]
+    needs: [lint-test, browser-tests]
     if: >-
       always()
       && needs['lint-test'].result == 'success'
+      && needs['browser-tests'].result == 'success'
       && github.event_name == 'push'
       && github.ref == 'refs/heads/master'
     # Widened over the workflow default (pull-requests: read): recording the version

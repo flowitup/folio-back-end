@@ -106,6 +106,9 @@ uv run mypy .      # report-only in CI — does not fail the build
 uv run pytest
 ```
 
+CI also runs the web app's browser tests against the API of the pull request. To run them on your machine, see
+`.claude/skills/verify/SKILL.md`.
+
 #### Money golden cases
 
 `tests/fixtures/money_golden_cases.json` pins the owner's decided money rules as small worked cases: bank credit left, "Chưa giải ngân" (rule A, owner 2026-12-08: credit − manual releases − bank-refund releases − client payments ticked "Ngân hàng đã hoàn cho khách"; `bank_credit_drawn_total` of `GET /projects/{id}/invoices`), the budget's "Còn lại" (budget − every expense, personal ones included; wages count once paid), wages month by month (an overpaid month is never netted against an unpaid one; the project's `labor_unpaid` adds up the months still owed) and the list of workers still owed (those months added up per worker, largest first; `GET /projects/{id}/labor-owed-workers`). Each case lists what is entered (`setup`), what the API answers (`api`) and the figures the screens must show (`expected`). `tests/api/test_money_golden_cases.py` builds every case through the API and checks both blocks, so a change to a money rule in the API fails it until the file is updated on purpose. Refund totals, an open owner question, are deliberately left out. Labor payments without a service month settle no month (owner, Part B line 7, 2026-12-08); `tests/api/test_project_spent_breakdown.py` covers them, no golden case yet.
