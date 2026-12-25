@@ -38,8 +38,21 @@ def engine(test_db_url):
 
 
 @pytest.fixture(scope="session")
-def tables(engine):
+def tables(engine, test_db_url):
     """Create all tables for testing."""
+    if test_db_url.startswith("postgresql"):
+        from app import create_app, db
+        from config import TestingConfig
+        from tests.postgres_schema import create_schema
+
+        class PgTablesConfig(TestingConfig):
+            DATABASE_URL = test_db_url
+
+        with create_app(PgTablesConfig).app_context():
+            create_schema(db)
+            db.session.remove()
+        yield
+        return
     Base.metadata.create_all(engine)
     yield
     Base.metadata.drop_all(engine)
@@ -88,7 +101,10 @@ def inmemory_email_adapter():
 
 @pytest.fixture(scope="module")
 def invitation_app():
-    """Flask app wired with in-memory DB + InMemoryEmailAdapter for invitation tests."""
+    """Flask app wired with in-memory DB + InMemoryEmailAdapter for invitation tests.
+
+    With a Postgres TEST_DATABASE_URL it runs on that database instead.
+    """
     from app import create_app, db
     from app.infrastructure.adapters.jwt_issuer import JWTTokenIssuer
     from app.infrastructure.adapters.flask_session import FlaskSessionManager
@@ -104,7 +120,12 @@ def invitation_app():
     import wiring as _wiring
     from app.infrastructure.email.inmemory_adapter import InMemoryEmailAdapter
 
+    from tests.postgres_schema import create_schema
+
+    _test_url = os.getenv("TEST_DATABASE_URL", "")
+
     class InviteTestConfig(TestingConfig):
+        DATABASE_URL = _test_url if _test_url.startswith("postgresql") else TestingConfig.DATABASE_URL
         JWT_TOKEN_LOCATION = ["headers", "cookies"]
         RATELIMIT_ENABLED = False
         RATELIMIT_STORAGE_URI = "memory://"
@@ -113,7 +134,7 @@ def invitation_app():
     test_app = create_app(InviteTestConfig)
 
     with test_app.app_context():
-        db.create_all()
+        create_schema(db)
 
         # Ensure InMemoryEmailAdapter singleton is ready
         if _wiring._inmemory_email_adapter is None:

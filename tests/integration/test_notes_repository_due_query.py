@@ -41,6 +41,7 @@ def pg_app():
         SqlAlchemyProjectMembershipRepository,
     )
     from config import TestingConfig
+    from tests.postgres_schema import create_schema
     from wiring import configure_container
 
     class PgTestConfig(TestingConfig):
@@ -51,7 +52,7 @@ def pg_app():
 
     app = create_app(PgTestConfig)
     with app.app_context():
-        db.create_all()
+        create_schema(db)
         configure_container(
             user_repository=SQLAlchemyUserRepository(db.session),
             project_repository=SQLAlchemyProjectRepository(db.session),
@@ -62,7 +63,6 @@ def pg_app():
         )
         yield app
         db.session.remove()
-        db.drop_all()
 
 
 @pytest.fixture

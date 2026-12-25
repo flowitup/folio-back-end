@@ -43,6 +43,7 @@ def pg_app():
         SqlAlchemyProjectMembershipRepository,
     )
     from config import TestingConfig
+    from tests.postgres_schema import create_schema
     from wiring import configure_container
 
     class PgCascadeTestConfig(TestingConfig):
@@ -53,7 +54,7 @@ def pg_app():
 
     app = create_app(PgCascadeTestConfig)
     with app.app_context():
-        db.create_all()
+        create_schema(db)
         configure_container(
             user_repository=SQLAlchemyUserRepository(db.session),
             project_repository=SQLAlchemyProjectRepository(db.session),
@@ -64,7 +65,6 @@ def pg_app():
         )
         yield app
         db.session.remove()
-        db.drop_all()
 
 
 @pytest.fixture
@@ -108,14 +108,22 @@ def _seed_user(session) -> uuid4:
 def _seed_project(session, owner_id) -> uuid4:
     from sqlalchemy import text
 
+    from tests.company_tenancy_helper import company_for_projects
+
     pid = uuid4()
     now = datetime.now(UTC)
     session.execute(
         text(
-            "INSERT INTO projects (id, name, owner_id, created_at, updated_at) "
-            "VALUES (:id, :name, :owner, :now, :now)"
+            "INSERT INTO projects (id, name, owner_id, company_id, created_at, updated_at) "
+            "VALUES (:id, :name, :owner, :company, :now, :now)"
         ),
-        {"id": str(pid), "name": "Cascade test project", "owner": str(owner_id), "now": now},
+        {
+            "id": str(pid),
+            "name": "Cascade test project",
+            "owner": str(owner_id),
+            "company": str(company_for_projects(session, owner_id)),
+            "now": now,
+        },
     )
     session.flush()
     return pid

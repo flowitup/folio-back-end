@@ -449,7 +449,8 @@ class TestUpdateProjectPhoto:
             "0001-01-01T00:00:00+14:00",
             "1899-12-31T23:59:59Z",
             "9999-12-31T23:00:00-05:00",
-            (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),
+            # Named: every pytest-xdist worker must give a test the same id, and this value changes
+            pytest.param((datetime.now(timezone.utc) + timedelta(days=3)).isoformat(), id="in-three-days"),
         ],
     )
     def test_422_patch_captured_at_out_of_range(self, inv_client, admin_token, invitation_app, captured_at):
