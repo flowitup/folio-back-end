@@ -10,6 +10,7 @@ from app.application.billing.create_billing_document_usecase import CreateBillin
 from app.application.billing.dtos import CreateBillingDocumentInput, ItemInput
 from app.domain.billing.enums import BillingDocumentKind
 from app.domain.billing.exceptions import ForbiddenCompanyBillingError, MissingCompanyProfileError
+from app.domain.time import business_today
 from tests.unit.application.billing.conftest import make_access, make_company
 
 
@@ -67,7 +68,7 @@ class TestCreateBillingDocumentHappyPath:
     def test_document_number_generated(self, usecase, fake_session, user_id, company_id, seeded_company):
         result = usecase.execute(_inp(user_id, company_id=company_id), fake_session)
         assert "DEV" in result.document_number or "FAC" in result.document_number
-        assert "2026" in result.document_number or str(date.today().year) in result.document_number
+        assert str(business_today().year) in result.document_number
 
     def test_counter_increments_on_second_create(self, usecase, fake_session, user_id, company_id, seeded_company):
         r1 = usecase.execute(_inp(user_id, company_id=company_id), fake_session)

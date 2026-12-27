@@ -4,10 +4,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
+
+from app.domain.time import business_today
 
 
 def _auth(token: str) -> dict:
@@ -69,11 +71,8 @@ def test_admin_reads_q3_and_due_dates_member_gets_no_q3(
     _status(inv_client, admin_token, devis, "sent")
     _status(inv_client, admin_token, devis, "accepted")
     _create(inv_client, admin_token, company_id, receivables_site, "devis", "50")  # draft: not accepted
-    facture = _create(
-        inv_client, admin_token, company_id, receivables_site, "facture", "300", payment_due_date="2026-12-31"
-    )
-
-    from app.domain.time import business_today
+    due = (business_today() + timedelta(days=30)).isoformat()
+    facture = _create(inv_client, admin_token, company_id, receivables_site, "facture", "300", payment_due_date=due)
 
     days = {business_today().isoformat()}
     as_admin = inv_client.get(url, headers=_auth(admin_token)).get_json()
@@ -81,7 +80,7 @@ def test_admin_reads_q3_and_due_dates_member_gets_no_q3(
     # 1 200,00 € − 360,00 € = 840,00 € (TTC, 20 % VAT); the draft devis counts for nothing.
     assert as_admin["not_yet_invoiced"] == {"accepted_total": 1200.0, "invoiced_total": 360.0, "amount": 840.0}
     items = {d["id"]: d for d in as_admin["billing_documents"]}
-    assert items[facture]["payment_due_date"] == "2026-12-31"
+    assert items[facture]["payment_due_date"] == due
     assert items[devis]["payment_due_date"] is None
     # A draft facture and a devis are never overdue (rule B12); the key is on every item.
     assert items[facture]["overdue_days"] is None and items[devis]["overdue_days"] is None

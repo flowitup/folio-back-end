@@ -12,8 +12,11 @@ Covers:
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 
 import pytest
+
+from app.domain.time import business_today
 
 
 def _auth(token: str) -> dict:
@@ -41,7 +44,7 @@ def _facture_body(company_id: str, project_id: str | None = None) -> dict:
         "recipient_name": "Test Client",
         "company_id": company_id,
         "items": [_ITEM],
-        "payment_due_date": "2026-12-31",
+        "payment_due_date": (business_today() + timedelta(days=30)).isoformat(),
     }
     if project_id is not None:
         body["project_id"] = project_id
