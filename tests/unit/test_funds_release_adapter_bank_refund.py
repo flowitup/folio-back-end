@@ -19,6 +19,7 @@ import pytest
 
 from app.domain.entities.invoice import Invoice, InvoiceType
 from app.domain.exceptions.invoice_exceptions import InvoiceNumberConflictError
+from app.domain.time import business_today
 from app.domain.value_objects.invoice_item import InvoiceItem
 from app.infrastructure.adapters.funds_release_adapter import FundsReleaseAdapter
 from app.infrastructure.adapters.sqlalchemy_invoice import SQLAlchemyInvoiceRepository
@@ -343,11 +344,11 @@ class TestBankRefundReleasePaymentMethodInheritance:
 
 
 class TestNextFundsReleaseNumberYearParam:
-    def test_without_year_arg_uses_current_utc_year(self, repo):
+    def test_without_year_arg_uses_the_current_business_year(self, repo):
         """Facture-path regression: omitting `year` must still number by the current year."""
         project_id = uuid4()
         number = repo.next_funds_release_number(project_id)
-        current_year = datetime.now(timezone.utc).year
+        current_year = business_today().year
         assert number == f"FR-{current_year}-0001"
 
     def test_with_explicit_year_overrides_current_year(self, repo):

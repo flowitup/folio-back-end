@@ -20,6 +20,8 @@ storage) and `app/api/v1` (routes). `wiring.py` puts them together. The README h
   days later: add fields and values, don't rename or remove them in the same release (see `CONTRIBUTING.md` in
   `flowitup/folio`).
 - Every route checks that the caller may see that company and that project. Test it with someone who may not.
+- **A test must still pass next year.** No fixed date that has to be in the future or in the current year: build it from
+  `business_today()` (`app/domain/time.py`, the day in Paris), never `date.today()` or UTC's day.
 - One Alembic head: `python3 scripts/check_migration_heads.py`.
 
 ## Before a commit
