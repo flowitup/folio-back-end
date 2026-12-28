@@ -67,4 +67,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 # Run with gunicorn. gthread workers (4 x 4 threads) so a slow photo/video upload, an ffmpeg
 # thumbnail or a PDF export holds one thread, not one of only four processes: with sync workers
 # four slow requests blocked every other user. Same settings as the QA stack.
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "4", "--worker-class", "gthread", "--threads", "4", "--timeout", "120", "app:create_app()"]
+# --keep-alive: longer than what the callers keep an idle connection for (web server 4 s, Cloudflare's
+# tunnel 90 s). With gunicorn's default of 2 s the API closed it first, now and then in the very moment
+# it was used again: a page then said that the project could not be loaded, or showed an empty list.
+CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "4", "--worker-class", "gthread", "--threads", "4", "--timeout", "120", "--keep-alive", "100", "app:create_app()"]
