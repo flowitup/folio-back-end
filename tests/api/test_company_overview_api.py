@@ -310,3 +310,39 @@ def test_the_workers_still_owed_are_served_and_add_up_to_the_total_to_the_cent(o
     site_total = sum(_cents(s["labor_unpaid"]["total"]) for s in body["sites"])
     assert site_total == _cents(owed["total"])
     assert set(workers[0]) == {"key", "name", "site_ids", "months", "amount"}
+
+
+def _labor_days(app, email: str, company_id: str, query: str = ""):
+    client = app.test_client()
+    headers = {"Authorization": f"Bearer {mint_access_token(client, email)}"}
+    return client.get(f"/api/v1/companies/{company_id}/labor-days{query}", headers=headers)
+
+
+def test_labor_days_lists_each_person_with_the_sites_and_dates_of_the_month(overview_app):
+    """Minh (one person over three rows) worked on An 3/11, Binh 4/11, Cuc 5/11 (half day);
+    Lan on Cuc 4/11. October's days of Minh on An are not in November."""
+    resp = _labor_days(overview_app, "ov_admin@test.com", overview_app._company_id, "?month=2026-11")
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert (body["month"], body["start"], body["end"]) == ("2026-11", "2026-11-01", "2026-11-30")
+    assert [p["name"] for p in body["people"]] == ["Lan", "Minh"]
+    lan, minh = body["people"]
+    assert lan["day_count"] == 1 and [s["site_name"] for s in lan["sites"]] == ["Cuc"]
+    assert minh["day_count"] == 3
+    assert [(s["site_name"], [d["date"] for d in s["days"]]) for s in minh["sites"]] == [
+        ("An", ["2026-11-03"]),
+        ("Binh", ["2026-11-04"]),
+        ("Cuc", ["2026-11-05"]),
+    ]
+    assert minh["sites"][2]["days"][0]["shift"] == "half"
+    october = _labor_days(overview_app, "ov_admin@test.com", overview_app._company_id, "?month=2026-10").get_json()
+    assert [(p["name"], [d["date"] for s in p["sites"] for d in s["days"]]) for p in october["people"]] == [
+        ("Minh", ["2026-10-05", "2026-10-06"])
+    ]
+
+
+def test_labor_days_refuses_a_bad_month_and_non_admins(overview_app):
+    assert _labor_days(overview_app, "ov_admin@test.com", overview_app._company_id, "?month=2026-13").status_code == 400
+    for email in ("ov_manager@test.com", "ov_member@test.com", "ov_other@test.com"):
+        assert _labor_days(overview_app, email, overview_app._company_id).status_code == 403
+    assert _labor_days(overview_app, "ov_admin@test.com", str(uuid4())).status_code == 404

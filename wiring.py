@@ -667,6 +667,7 @@ class Container:
     # -----------------------------------------------------------------------
     project_spent_reader: Optional[Any] = None  # SqlAlchemyProjectSpentReader
     get_company_overview_usecase: Optional[Any] = None  # GetCompanyOverviewUseCase (S3-BE-11)
+    get_company_labor_days_usecase: Optional[Any] = None  # GetCompanyLaborDaysUseCase
     list_company_personal_expenses_usecase: Optional[Any] = None  # ListCompanyPersonalExpensesUseCase
 
     # -----------------------------------------------------------------------

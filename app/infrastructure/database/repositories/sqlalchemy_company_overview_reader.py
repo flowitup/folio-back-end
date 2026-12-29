@@ -20,6 +20,7 @@ the company page and the site pages read one rule:
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Tuple
 from uuid import UUID
@@ -27,12 +28,14 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.application.companies.overview import CompanyOverviewReaderPort, OverviewSite, OverviewWorker, PurseSums
+from app.application.companies.labor_days import CompanyLaborDaysReaderPort, LaborDay
+from app.application.companies.overview import OverviewSite, OverviewWorker, PurseSums
 from app.application.companies.personal_expenses import CompanyPersonalExpensesReaderPort
 from app.application.projects.ports import ProjectSpent
 from app.domain.invoice.refund_channels import RefundLanes
 from app.infrastructure.adapters.sqlalchemy_invoice import SQLAlchemyInvoiceRepository
 from app.infrastructure.database.models.billing_document import BillingDocumentModel
+from app.infrastructure.database.models.labor_entry import LaborEntryModel
 from app.infrastructure.database.models.company_person import CompanyPersonModel
 from app.infrastructure.database.models.person import PersonModel
 from app.infrastructure.database.models.project import ProjectModel
@@ -41,7 +44,7 @@ from app.infrastructure.database.repositories.sqlalchemy_project_spent_reader im
 from app.infrastructure.database.serializers.billing_serializers import deserialize_orm_to_doc
 
 
-class SqlAlchemyCompanyOverviewReader(CompanyOverviewReaderPort, CompanyPersonalExpensesReaderPort):
+class SqlAlchemyCompanyOverviewReader(CompanyLaborDaysReaderPort, CompanyPersonalExpensesReaderPort):
     def __init__(self, session: Session) -> None:
         self._session = session
         self._spent = SqlAlchemyProjectSpentReader(session)
@@ -117,6 +120,28 @@ class SqlAlchemyCompanyOverviewReader(CompanyOverviewReaderPort, CompanyPersonal
                 who = OverviewWorker(row_id=str(r.id), person_id=None, name=r.name)
             out.setdefault(r.project_id, {})[r.id] = who
         return out
+
+    def labor_days(self, project_ids: List[UUID], start: date, end: date) -> List[LaborDay]:
+        if not project_ids:
+            return []
+        rows = (
+            self._session.query(
+                WorkerModel.project_id,
+                LaborEntryModel.worker_id,
+                LaborEntryModel.date,
+                LaborEntryModel.shift_type,
+                LaborEntryModel.supplement_hours,
+            )
+            .join(WorkerModel, WorkerModel.id == LaborEntryModel.worker_id)
+            .filter(
+                WorkerModel.project_id.in_(project_ids),
+                LaborEntryModel.status == "validated",
+                LaborEntryModel.date >= start,
+                LaborEntryModel.date <= end,
+            )
+            .all()
+        )
+        return [LaborDay(r.project_id, r.worker_id, r.date, r.shift_type, r.supplement_hours or 0) for r in rows]
 
     def company_persons(self, company_id: UUID) -> List[Tuple[str, str]]:
         rows = (

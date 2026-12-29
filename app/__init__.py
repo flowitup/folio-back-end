@@ -400,6 +400,10 @@ def _configure_di_container() -> None:
 
     _c.get_company_overview_usecase = _CompanyOverview(_CompanyOverviewReader(db.session))
 
+    from app.application.companies.labor_days import GetCompanyLaborDaysUseCase as _CompanyLaborDays
+
+    _c.get_company_labor_days_usecase = _CompanyLaborDays(_CompanyOverviewReader(db.session))
+
     # The list behind the company page's tile "Chi bằng tiền cá nhân" (read only).
     from app.application.companies.personal_expenses import (
         ListCompanyPersonalExpensesUseCase as _CompanyPersonalExpenses,
