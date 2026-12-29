@@ -27,4 +27,5 @@ __all__ = ["companies_bp", "users_me_bp"]
 from app.api.v1.companies import grants_routes  # noqa: E402,F401
 from app.api.v1.companies import members_routes  # noqa: E402,F401
 from app.api.v1.companies import overview_routes  # noqa: E402,F401
+from app.api.v1.companies import labor_days_routes  # noqa: E402,F401
 from app.api.v1.companies import personal_expenses_routes  # noqa: E402,F401
