@@ -9,6 +9,9 @@ storage) and `app/api/v1` (routes). `wiring.py` puts them together. The README h
 - **Merging is releasing.** A merge to `master` tags a version and deploys it to production, migrations included. The
   label `version:none` on the pull request stops that: use it for docs, tests and CI, and add it when you open the request.
 - **No proof, no merge.** Every pull request says what was run and what was seen. The `verify` skill has the steps.
+- **Someone else reviews.** A pull request with more than 50 lines of code is reviewed by an agent that did not write
+  it and has not read the chat: `.github/REVIEW_PROMPT.md`. It blocks only on a bug it made appear, for 2 rounds at
+  most, then signs in the description. The check "Proof and separate review" stays red without it.
 - **An agent may merge** docs, tests, wording, and changes behind a setting that is off, once every check is green.
   Everything else waits for the owner, and so does anything that touches money, sign-in, permissions, migrations,
   deletions, or a message sent to a person.

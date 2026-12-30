@@ -1,0 +1,33 @@
+name: PR gate
+
+on:
+  pull_request:
+    # edited: the reviewer signs in the description.
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  gate:
+    name: Proof and separate review
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # The script on the target branch, so that a pull request cannot loosen its own gate.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+      - run: |
+          if [ ! -f .github/pr_gate.py ]; then echo "::notice::No gate on the target branch yet."; exit 0; fi
+          python3 .github/pr_gate.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REVIEW_FROM: "50" # lines of code
