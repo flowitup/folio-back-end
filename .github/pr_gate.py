@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Red when a pull request has no proof, no separate review, or is the fourth one open.
 
-More than REVIEW_FROM lines of code (docs, tests and version numbers do not count) need this line in the description,
+More than REVIEW_FROM lines of code (docs, tests, lock files and version numbers do not count) need this line in the description,
 from an agent that did not write the code (REVIEW_PROMPT.md, next to this file):
     Reviewed: <who> · <commit> · no blocking bug
 Code changed after that commit needs a new review. A rebase that leaves the code as it was does not.
@@ -18,11 +18,13 @@ MAX_OPEN = 3
 NOT_CODE = re.compile(
     r"(^|/)(docs?|tests?|__tests__|e2e|design|production/qa)/|(^|/)test_|[._](test|spec)\."
     r"|\.(md|txt|png|jpe?g|webp|svg|gif|mp4)$"
-    r"|(^|/)(package(-lock)?\.json|app\.json|uv\.lock|Cargo\.(lock|toml)|tauri\.conf\.json|__init__\.py)$",
+    r"|(^|/)(package-lock\.json|pnpm-lock\.yaml|uv\.lock|Cargo\.lock)$",
     re.I,
 )
+VERSION = re.compile(r"""[+-]\s*["']?(__)?version(__)?["']?\s*[:=]""")
 PROOF = re.compile(
-    r"^(?!\W*(?:not|chưa)\b)\s*(#+|\*\*)[^\n]{0,60}(proof|evidence|check|verif|test|run|seen|bằng chứng|đã chạy|kiểm)",
+    r"^(?![^\n]*\b(?:not|chưa) (?:check|test|verif|run|seen|kiểm|chạy))[ \t]*(#+|\*\*)"
+    r"[^\n]{0,60}\b(proof|evidence|check|verif|test|run\b|seen\b|bằng chứng|đã chạy|kiểm)",
     re.I | re.M,
 )
 REVIEW = re.compile(
@@ -30,16 +32,17 @@ REVIEW = re.compile(
 )
 
 
-def code(files):
-    return [f for f in files if not NOT_CODE.search(f["filename"])]
-
-
 def edits(files):
     """What each code file adds and removes, without the lines around it, which a rebase may change."""
-    return {
-        f["filename"]: [line for line in f["patch"].splitlines() if line[:1] in "+-"] if f.get("patch") else f["sha"]
-        for f in code(files)
-    }
+    found = {}
+    for f in files:
+        if NOT_CODE.search(f["filename"]):
+            continue
+        # GitHub sends no patch for a file that is binary or very large.
+        lines = f["patch"].splitlines() if f.get("patch") else [f"+{f['sha']}"] * (f["additions"] + f["deletions"] or 1)
+        if kept := [line for line in lines if line[:1] in "+-" and not VERSION.match(line)]:
+            found[f["filename"]] = kept
+    return found
 
 
 def check(body, files, head, files_at, older, review_from):
@@ -49,7 +52,7 @@ def check(body, files, head, files_at, older, review_from):
         bad.append("No proof: add a section that says what was run and what was seen.")
     if re.search(r"^\s*[-*] \[ \]", body, re.M):
         bad.append("The description still has a box that is not ticked.")
-    lines = sum(f["additions"] + f["deletions"] for f in code(files))
+    lines = sum(map(len, edits(files).values()))
     if lines > review_from:
         reviews = REVIEW.findall(body)
         if not reviews:
@@ -78,7 +81,9 @@ def main():
     def files_at(commit):
         try:
             return api(f"{repo}/compare/{pr['base']['ref']}...{commit}")["files"]
-        except urllib.error.HTTPError:
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
             return []  # no such commit: nothing was reviewed
 
     pulls = api(f"{repo}/pulls?state=open&per_page=100")
