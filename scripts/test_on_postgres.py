@@ -65,12 +65,16 @@ def run_file(number: int, path: str) -> bool:
     return passed
 
 
-def main() -> int:
-    files = sys.argv[1:] or sorted(
+def postgres_files() -> list[str]:
+    return sorted(
         str(path.relative_to(ROOT))
         for path in (ROOT / "tests").rglob("test_*.py")
         if "TEST_DATABASE_URL" in path.read_text(encoding="utf-8")
     )
+
+
+def main() -> int:
+    files = sys.argv[1:] or postgres_files()
     with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
         results = list(pool.map(run_file, range(len(files)), files))
     print(f"{sum(results)} of {len(results)} files passed")

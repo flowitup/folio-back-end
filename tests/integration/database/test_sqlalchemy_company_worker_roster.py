@@ -21,6 +21,7 @@ from app.infrastructure.database.models.worker import WorkerModel
 
 _TABLES = (
     "users",
+    "payment_methods",
     "companies",
     "projects",
     "persons",
@@ -36,7 +37,7 @@ _TABLES = (
 def session(engine):
     """Only the tables the roster touches: the shared create_all does not build on PostgreSQL."""
     if engine.dialect.name != "postgresql":
-        pytest.skip("roster copy uses PostgreSQL (DISTINCT ON, gen_random_uuid)")
+        pytest.skip("Requires Postgres TEST_DATABASE_URL (DISTINCT ON, gen_random_uuid)")
     from sqlalchemy.orm import sessionmaker
 
     from app.infrastructure.database.models import Base
