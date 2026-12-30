@@ -88,10 +88,17 @@ jobs:
         continue-on-error: true  # Pre-existing typing debt; report only, do not fail build
         run: uv run mypy . --color-output
 
+      - name: Install FFmpeg (24 photo and video tests need it)
+        timeout-minutes: 3
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run pytest
         id: pytest
         # ~6100 tests: 18 minutes in one process. Each file stays in one worker (loadfile).
-        run: uv run pytest -n auto --dist loadfile --tb=short -q --color=yes
+        run: uv run pytest -n auto --dist loadfile --tb=short -q --color=yes --junitxml=pytest.xml
+
+      - name: Every skipped test runs in another job
+        run: uv run python scripts/check_skips.py pytest.xml
 
       - name: Write job summary
         if: always()
